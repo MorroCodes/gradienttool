@@ -38,7 +38,7 @@ export const EFFECT_DEFAULTS: { [K in EffectType]: EffectParams[K] } = {
     lightHeight: 0.6,
     fresnel: 0.3,
   },
-  fluted: { enabled: true, count: 28, angle: 0, strength: 0.75, profile: 'round', frost: 0.15, highlight: 0.4, gap: 0.25 },
+  fluted: { enabled: true, count: 28, angle: 0, strength: 0.75, profile: 'round', frost: 0.15, highlight: 0, gap: 0.25 },
   glitch: { enabled: true, amount: 0.35, slices: 24, shift: 0.06, rgb: 0.35, scanlines: 0.2, speed: 1 },
   chromatic: { enabled: true, mode: 'radial', amount: 0.012, angle: 0, cx: 0.5, cy: 0.5, spectral: true },
   glow: { enabled: true, intensity: 0.9, threshold: 0.25, radius: 0.7, softness: 0.6, tint: '#fff2e0', blend: 'add' },

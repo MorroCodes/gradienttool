@@ -48,7 +48,7 @@ export function FlutedPanel({ effect }: { effect: Effect<'fluted'> }) {
       <EnumField effect={effect} field="profile" label="Profile" options={FLUTE_OPTIONS} />
       <NumField effect={effect} field="count" label="Flutes" min={2} max={120} step={1} />
       <NumField effect={effect} field="angle" label="Angle" min={0} max={180} step={1} unit="°" />
-      <NumField effect={effect} field="strength" label="Refraction" min={0} max={2} step={0.01} />
+      <NumField effect={effect} field="strength" label="Refraction" min={0} max={6} step={0.01} />
       <NumField effect={effect} field="frost" label="Frost" min={0} max={1} step={0.01} />
       <NumField effect={effect} field="highlight" label="Highlight" min={0} max={1.5} step={0.01} />
       <NumField effect={effect} field="gap" label="Edge shadow" min={0} max={1} step={0.01} />
