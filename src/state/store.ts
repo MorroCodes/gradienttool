@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createDefaultSettings, makeEffect, makeLayer, uid } from './defaults'
-import { normalizeSettings } from './normalize'
+import { DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings } from './normalize'
 import type { ColorLayer, Effect, EffectParams, EffectType, ExportPrefs, PreviewQuality, Settings } from './types'
 
 const DOC_KEY = 'gradienttool:doc:v1'
@@ -23,7 +23,7 @@ const defaultPrefs = (): Prefs => ({
   quality: 'auto',
   resolvedQuality: 'medium',
   benchmarkKey: null,
-  exportPrefs: { format: 'png', quality: 0.92, scale: 1, svgMode: 'native' },
+  exportPrefs: { ...DEFAULT_EXPORT_PREFS },
 })
 
 const readJSON = (key: string): unknown => {
@@ -43,7 +43,7 @@ const loadPrefs = (): Prefs => {
     quality: raw.quality ?? base.quality,
     resolvedQuality: raw.resolvedQuality ?? base.resolvedQuality,
     benchmarkKey: raw.benchmarkKey ?? null,
-    exportPrefs: { ...base.exportPrefs, ...(raw.exportPrefs ?? {}) },
+    exportPrefs: normalizeExportPrefs(raw.exportPrefs),
   }
 }
 

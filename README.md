@@ -9,6 +9,7 @@ npm run build      # type-check + production build
 npm run typecheck  # types only, fast
 npm test           # unit tests (vitest)
 npm run lint
+npm run preview    # after a build: serve the production build (service worker / offline works here, not in dev)
 ```
 
 Append `?backend=webgl` to the URL to force the WebGL2 backend.
@@ -37,10 +38,12 @@ Warps at the very top of the stack move the gradient's own coordinates, so they 
 
 **Preview quality** – *Low / Medium / High / Extreme*, or *Auto*. On first visit Auto runs a short GPU benchmark of a demanding effect stack and picks the highest tier that holds its frame budget; the result is cached per device. While you drag something, the render scale drops temporarily if frames get slow. Export is always full resolution, whatever the preview quality.
 
-**Export** – in the panel on the right (hide it from the toolbar): PNG, JPEG, WebP at 1–4× (capped by the GPU texture limit and a 36 MP budget), with transparency for PNG/WebP. SVG comes in two flavours:
+**Export** – in the panel on the right (hide it from the toolbar).
 
-- *Vector approximation* uses native gradients, blend modes and filters. Colours, feather, opacity, blend modes, 2D warp, glow, vignette and grain carry over and look close to the render. 3D warp, fluted glass, glitch, chromatic aberration, halftone and dithering are shader-only and are left out (the export panel lists which ones).
-- *Embedded image* wraps a full-resolution PNG in an SVG.
+- *Image*: PNG, JPEG, WebP or AVIF at 1–4× (capped by the GPU texture limit and a 36 MP budget), with a quality slider for the lossy formats. PNG, WebP and AVIF keep transparency; JPEG fills it with the background colour (the panel says so). AVIF is encoded with libavif compiled to WebAssembly in a Web Worker, because browsers can't encode AVIF from a canvas; it is only downloaded when you export one, and files are small but encode slower than the other formats (about 6 s for 25 MP).
+- *SVG* has its own panel and download button, marked "Partial support", because it can't reproduce everything:
+  - *Vector approximation* uses native gradients, blend modes and filters. Colours, feather, opacity, blend modes, 2D warp, glow, vignette and grain carry over and look close to the render. 3D warp, fluted glass, glitch, chromatic aberration, halftone, dithering and the swirl warp are shader-only and are left out (the panel lists which ones are in your document).
+  - *Embedded image* wraps a full-resolution PNG in an SVG, at the scale chosen in the image section.
 
 **Also** – settings saved by earlier versions are migrated automatically; undo/redo (`Ctrl+Z`, `Ctrl+Shift+Z`), presets, randomise, save/load settings as JSON, shareable links, autosave.
 
@@ -66,6 +69,17 @@ Everything that depends on resolution is expressed relative to the artboard heig
 ### Ready for animation
 
 Stills are the only output today, but the engine is built for motion later: a single `time` uniform drives every time-dependent effect, rendering is a pure function (`engine.render({ target, width, height, time })`), noise is seeded rather than random, and the settings are plain serialisable data that keyframes can later target. A video export would loop over `time` using the same offscreen path as image export.
+
+## Offline and installable (PWA)
+
+The app works with no internet connection. It is a static, fully client-side site (see "Architecture"), so a service worker (Workbox, via `vite-plugin-pwa`) saves the whole thing on the device the first time you open it: the interface, the renderer, the AVIF encoder, the fonts we host and the icons, about 10 MB uncompressed and ~4 MB over the wire. After that you can open it, edit, and export PNG, JPEG, WebP, AVIF and SVG with the network off. Your work is autosaved in the browser as before.
+
+- **Install it**: Chrome/Edge offer an install button in the address bar and an *Install app* item in the toolbar's *Document* menu; on Safari use *Share → Add to Dock / Home Screen*. The toolbar shows an *Offline* badge when you have no connection.
+- **Updates** download quietly in the background. A toast then offers *Reload*; nothing changes until you press it, so an update never interrupts an edit.
+- **Only in production builds.** The service worker is disabled in `npm run dev`. To try it: `npm run build && npm run preview`, then open the printed URL (service workers need `localhost` or HTTPS).
+- **The General Sans font is the one thing that isn't guaranteed offline.** It is loaded from Fontshare, so it is cached the second time you open the app online (the first visit installs the worker, and only pages controlled by the worker get their requests cached). Until then, or if you go offline straight after the very first visit, the UI uses your system sans-serif font. Everything works either way. To make it fully self-contained, self-host the font (see *Notes*): files in `src/` or `public/` are precached automatically.
+- **Hosting**: any static host works. Serve `.wasm` as `application/wasm`. The app assumes it is served from the site root; for a sub-path, set Vite's `base` and the manifest's `start_url`/`scope` together.
+- It is a desktop-style interface (two fixed side panels). It installs on phones, but the layout isn't responsive yet.
 
 ## Notes
 

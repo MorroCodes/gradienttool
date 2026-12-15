@@ -6,7 +6,8 @@
   "scripts": {
     "e2e": "node e2e.mjs webgl",
     "e2e:webgpu": "node e2e.mjs webgpu",
-    "parity": "node parity.mjs"
+    "parity": "node parity.mjs",
+    "pwa": "node pwa.mjs"
   },
   "dependencies": {
     "playwright": "^1.66.0",

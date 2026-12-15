@@ -214,13 +214,17 @@ export const MAX_PIXELS = 36_000_000
 export const PREVIEW_QUALITIES = ['low', 'medium', 'high', 'extreme'] as const
 export type PreviewQuality = (typeof PREVIEW_QUALITIES)[number]
 
-export const EXPORT_FORMATS = ['png', 'jpeg', 'webp', 'svg'] as const
-export type ExportFormat = (typeof EXPORT_FORMATS)[number]
-export type SvgMode = 'native' | 'embedded'
+/** Formats of the main download. SVG is deliberately not one of them: it is an approximation with its own button. */
+export const RASTER_FORMATS = ['png', 'jpeg', 'webp', 'avif'] as const
+export type RasterFormat = (typeof RASTER_FORMATS)[number]
+export const SVG_MODES = ['native', 'embedded'] as const
+export type SvgMode = (typeof SVG_MODES)[number]
 
 export interface ExportPrefs {
-  format: ExportFormat
+  format: RasterFormat
+  /** 0..1, used by the lossy formats (JPEG, WebP, AVIF). */
   quality: number
+  /** Raster output scale, also used by the embedded-image SVG. */
   scale: number
   svgMode: SvgMode
 }

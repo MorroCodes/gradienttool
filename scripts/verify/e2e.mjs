@@ -26,6 +26,9 @@ const toggleColors = async () => {
   await page.waitForTimeout(350)
 }
 
+// --- the service worker is production-only: in dev it would serve stale modules and confuse every later check
+check('no service worker is registered by the dev server', (await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)) === 0)
+
 // --- layout
 check('sidebar visible', await page.getByTestId('sidebar').isVisible())
 check('artboard visible', await page.getByTestId('artboard').isVisible())
@@ -189,14 +192,27 @@ for (const [label, value] of [['Width', '600'], ['Height', '400']]) {
   await page.getByLabel(label, { exact: true }).press('Enter')
 }
 
-const exportAs = async (format, scale) => {
-  await page.getByRole('button', { name: `Format ${format}` }).click()
-  if (scale) await page.getByRole('button', { name: `Scale ${scale}` }).click()
-  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.getByTestId('download').click()])
+const saveDownload = async (trigger) => {
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), trigger()])
   const file = path.join(outDir, download.suggestedFilename())
   await download.saveAs(file)
   return file
 }
+const exportAs = async (format, scale) => {
+  await page.getByRole('button', { name: `Format ${format}` }).click()
+  if (scale) await page.getByRole('button', { name: `Scale ${scale}` }).click()
+  return saveDownload(() => page.getByTestId('download').click())
+}
+const exportSvg = async (type) => {
+  await page.getByRole('combobox', { name: 'SVG type' }).click()
+  await page.getByRole('option', { name: type }).click()
+  return saveDownload(() => page.getByTestId('download-svg').click())
+}
+
+// SVG is not a choice in the image format row: it has its own panel and button.
+check('image formats are PNG, JPEG, WebP, AVIF', (await page.getByRole('button', { name: /^Format / }).count()) === 4 && (await page.getByRole('button', { name: 'Format SVG' }).count()) === 0)
+check('SVG has its own panel and download button', (await page.getByTestId('svg-panel').isVisible()) && (await page.getByTestId('download-svg').isVisible()))
+check('SVG panel says support is partial', /partial support/i.test(await page.getByTestId('svg-panel').innerText()))
 
 const png = await exportAs('PNG', '2×')
 const pm = await sharp(png).metadata()
@@ -209,17 +225,20 @@ check('JPEG export', jm.format === 'jpeg' && jm.width === 600 && jm.height === 4
 const wm = await sharp(await exportAs('WebP', '1×')).metadata()
 check('WebP export', wm.format === 'webp' && wm.width === 600, `${wm.format} ${wm.width}x${wm.height}`)
 
-await page.getByRole('button', { name: 'Format SVG' }).click()
-const svgText = fs.readFileSync(await exportAs('SVG'), 'utf8')
+// AVIF: Chrome cannot encode it from a canvas, so this exercises the WASM worker. sharp reports AVIF as "heif" + av1.
+const avif = await exportAs('AVIF', '1×')
+const am = await sharp(avif).metadata()
+check('AVIF export is a real AV1 file at the right size', am.format === 'heif' && am.compression === 'av1' && am.width === 600 && am.height === 400, `${am.format}/${am.compression} ${am.width}x${am.height}`)
+check('AVIF has content', (await sharp(avif).stats()).channels[0].stdev > 5)
+check('AVIF file is named .avif', avif.endsWith('.avif'))
+
+const svgText = fs.readFileSync(await exportSvg('Vector approximation'), 'utf8')
 check('native SVG export', svgText.startsWith('<svg') && svgText.includes('<radialGradient') && !svgText.includes('<image'), `${svgText.length} bytes`)
 check('native SVG rasterises', (await sharp(Buffer.from(svgText)).metadata()).width === 600)
 
-await page.getByRole('combobox', { name: 'SVG type' }).click()
-await page.getByRole('option', { name: 'Embedded image' }).click()
-const embedded = fs.readFileSync(await exportAs('SVG', '1×'), 'utf8')
+const embedded = fs.readFileSync(await exportSvg('Embedded image'), 'utf8')
 check('embedded SVG export', embedded.includes('<image') && embedded.includes('data:image/png;base64'), `${embedded.length} bytes`)
 
-await page.getByRole('button', { name: 'Format PNG' }).click()
 await page.evaluate(() => window.__gt.store.getState().patchBackground({ transparent: true }))
 const tpng = await exportAs('PNG', '1×')
 check('transparent PNG has alpha', (await sharp(tpng).metadata()).hasAlpha === true)
@@ -227,6 +246,23 @@ const raw = await sharp(tpng).ensureAlpha().raw().toBuffer()
 let minAlpha = 255
 for (let i = 3; i < raw.length; i += 4) minAlpha = Math.min(minAlpha, raw[i])
 check('transparent PNG has transparent pixels', minAlpha < 20, `minAlpha=${minAlpha}`)
+
+const tavif = await exportAs('AVIF', '1×')
+check('transparent AVIF keeps its alpha channel', (await sharp(tavif).metadata()).hasAlpha === true)
+
+await page.getByRole('button', { name: 'Format JPEG' }).click()
+check('JPEG warns that transparency is lost', /no transparency/i.test(await page.getByTestId('export-panel').innerText()))
+
+// Preferences saved by the previous version could hold format "svg", which is no longer an image format.
+await page.evaluate(() => {
+  const key = 'gradienttool:prefs:v1'
+  const prefs = JSON.parse(localStorage.getItem(key) ?? '{}')
+  localStorage.setItem(key, JSON.stringify({ ...prefs, exportPrefs: { ...prefs.exportPrefs, format: 'svg' } }))
+})
+await page.reload()
+await page.waitForFunction(() => window.__gt)
+const restored = await page.evaluate(() => window.__gt.store.getState().prefs.exportPrefs.format)
+check('an old saved "svg" format falls back to PNG', restored === 'png', restored)
 
 // Screenshots of the canvas are only meaningful on the WebGL2 backend (see lib.mjs).
 await page.screenshot({ path: path.join(outDir, `final-${backend}.png`) })

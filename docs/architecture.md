@@ -79,8 +79,9 @@ Layout (`App.tsx`): left `Sidebar` (Colors accordion, then the Effects stack), c
 
 ## 6. Export (`src/export`)
 
-- `exportImage.ts: runExport()` reads prefs, clamps size (`size.ts`: ≤ min(8192, GPU max texture), ≤ 36 MP), then for raster formats dynamically imports `raster.ts`, calls `renderPixels` (offscreen `UnsignedByte` target at full size, straight alpha, readback, WebGL row flip) and `encode.ts` (canvas `toBlob`; JPEG flattens transparency onto the background colour; fails loudly if the browser can't encode the format).
-- **SVG** (`svg.ts: buildSvg`): "native" mode approximates the document: radial/linear/reflected layers become gradients with CSS `mix-blend-mode`; diamond = stacked polygons + blur; conic = 180 abutting wedges + blur. Effects are applied in stack order, each wrapping the art below it: 2D warp (non-swirl) → `feTurbulence` + `feDisplacementMap`, glow → threshold + blur + blend filter, vignette → radial-gradient overlay, grain → noise overlay. Anything else is reported in `dropped`. "Embedded" mode wraps a full-resolution PNG.
+- Two entry points in `exportImage.ts`, one per download button: `exportImage()` (PNG/JPEG/WebP/AVIF) and `exportSvg()`. Both read prefs, clamp the size (`size.ts`: ≤ min(8192, GPU max texture), ≤ 36 MP), dynamically import `raster.ts` and call `renderPixels` (offscreen `UnsignedByte` target at full size, straight alpha, readback, WebGL row flip). They report a phase (`rendering` → `encoding`) so the button can say what is taking time.
+- `encode.ts` encodes: PNG/JPEG/WebP via canvas `toBlob` (JPEG flattens transparency onto the background colour; it throws if the browser silently returns another type), AVIF via `avifClient.ts` → `avif.worker.ts` → `avif.ts` (libavif WASM in a worker; pixels are transferred, not copied; see `AGENTS.md` for the Vite settings and the encoder-speed measurements).
+- **SVG** (`svg.ts: buildSvg`): "native" mode approximates the document: radial/linear/reflected layers become gradients with CSS `mix-blend-mode`; diamond = stacked polygons + blur; conic = 180 abutting wedges + blur. Effects are applied in stack order, each wrapping the art below it: 2D warp (non-swirl) → `feTurbulence` + `feDisplacementMap`, glow → threshold + blur + blend filter, vignette → radial-gradient overlay, grain → noise overlay. Anything else is reported in `dropped` (`droppedByNativeSvg`, also shown in the UI before you export). "Embedded" mode wraps a full-resolution PNG at the raster scale. The UI keeps SVG visually apart from the image formats (own panel, "Partial support" badge) because it is an approximation.
 
 ## 7. Decisions worth remembering
 
@@ -100,3 +101,14 @@ Layout (`App.tsx`): left `Sidebar` (Colors accordion, then the Effects stack), c
 ## 8. Animation readiness (not built)
 
 `ctx.time` is the only source of motion and `engine.render({ time })` is pure, so playback = a loop that sets `time` (R3F `frameloop="always"`), and video export = looping `time` through the offscreen path into a WebCodecs encoder. Parameters are plain numbers/colours in `Settings`, so keyframe tracks can be layered on later (`param(t)`), added as an optional field. No timeline UI exists yet.
+
+## 9. Offline / PWA (`vite.config.ts`, `src/pwa.ts`, `public/`)
+
+The app has no backend, so offline support is "cache the static site": `vite-plugin-pwa` (Workbox `generateSW`) emits `sw.js` and `manifest.webmanifest` at build time and injects the manifest link into `index.html`.
+
+- **Precache**: every built file the app can ask for: HTML, JS (including the lazy `Scene`, `raster` and AVIF-worker chunks), CSS, woff2, the two AVIF `.wasm` files, icons. Hashed filenames give Workbox its revisions, so unchanged files are never downloaded again on an update. `cleanupOutdatedCaches` removes old versions.
+- **Navigation**: any navigation (any query string, so `?backend=webgl` and share-link hashes work) is answered with the cached `index.html`.
+- **Runtime cache**: the only cross-origin resources are the Fontshare stylesheet and font files; see the font caveat in `AGENTS.md`.
+- **Lifecycle** (`registerType: 'prompt'`): first install precaches everything and then shows "Ready to work offline" (`onOfflineReady`). Later deployments install in the background and *wait*; the user chooses when to switch (`onNeedRefresh` toast, `updateServiceWorker(true)`), and tabs left open check for updates hourly. The first install does not claim the already-open page, so the page is controlled from its next load.
+- **UI**: `useOnline()` drives an "Offline" badge in the toolbar; `useInstallPrompt()` captures `beforeinstallprompt` (Chromium) for an *Install app* item in the Document menu.
+- **What can't be offline**: only the hot-linked General Sans on a fresh install, and the share-link flow's clipboard permission is the browser's, not ours. Everything else (rendering, benchmark, export of all formats) is local.

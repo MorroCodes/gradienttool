@@ -6,7 +6,9 @@ import {
   GaugeIcon,
   Link2Icon,
   Loader2Icon,
+  DownloadIcon,
   PanelRightIcon,
+  WifiOffIcon,
   RedoIcon,
   RotateCcwIcon,
   ScanEyeIcon,
@@ -29,6 +31,7 @@ import { createDefaultSettings, PRESETS } from '@/state/defaults'
 import { normalizeSettings } from '@/state/normalize'
 import { randomizeComposition } from '@/state/randomize'
 import { encodeShare, selectQuality, useStore, type QualitySetting } from '@/state/store'
+import { useInstallPrompt, useOnline } from '@/pwa'
 import { QUALITY_OPTIONS } from './options'
 
 export function Toolbar() {
@@ -50,6 +53,8 @@ export function Toolbar() {
   const backend = useStore((s) => s.backend)
   const qualityItems = QUALITY_OPTIONS.map((o) => (o.value === 'auto' ? { ...o, label: `Auto (${effective})` } : o))
   const fileInput = useRef<HTMLInputElement>(null)
+  const online = useOnline()
+  const { canInstall, install } = useInstallPrompt()
 
   const copyLink = async () => {
     const url = `${location.origin}${location.pathname}#s=${encodeShare(useStore.getState().settings)}`
@@ -131,6 +136,14 @@ export function Toolbar() {
           <DropdownMenuItem onClick={() => replaceSettings(createDefaultSettings())}>
             <RotateCcwIcon /> Reset to default
           </DropdownMenuItem>
+          {canInstall && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => void install()} data-testid="install-app">
+                <DownloadIcon /> Install app
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <input
@@ -171,6 +184,15 @@ export function Toolbar() {
             </SelectContent>
           </Select>
         </div>
+        {!online && (
+          <span
+            className="flex items-center gap-1 rounded-full border border-sky-500/40 px-2 py-0.5 font-mono text-[10px] font-medium tracking-wide text-sky-300 uppercase"
+            title="You are offline. Everything still works; the app and your work are stored on this device."
+            data-testid="offline-badge"
+          >
+            <WifiOffIcon className="size-3" /> Offline
+          </span>
+        )}
         <span
           className={cn('rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium tracking-wide uppercase', backend === 'webgpu' ? 'border-emerald-500/40 text-emerald-400' : 'border-amber-500/40 text-amber-400')}
           title={backend === 'webgpu' ? 'Rendering with WebGPU' : 'WebGPU is unavailable, using the WebGL2 fallback'}

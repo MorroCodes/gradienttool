@@ -12,12 +12,15 @@ import {
   MAX_PIXELS,
   MAX_SIZE,
   MIN_SIZE,
+  RASTER_FORMATS,
   SHAPES,
+  SVG_MODES,
   VIGNETTE_BLENDS,
   WARP2D_TYPES,
   type ColorLayer,
   type Effect,
   type EffectType,
+  type ExportPrefs,
   type Settings,
 } from './types'
 
@@ -140,5 +143,23 @@ export function normalizeSettings(raw: unknown): Settings {
     seed: typeof raw.seed === 'number' && Number.isFinite(raw.seed) ? raw.seed : d.seed,
     layers,
     effects: normalizeEffects(raw, d.effects),
+  }
+}
+
+export const DEFAULT_EXPORT_PREFS: ExportPrefs = { format: 'png', quality: 0.92, scale: 1, svgMode: 'native' }
+
+/**
+ * Saved export preferences, validated. Older versions stored `format: 'svg'`; SVG is no longer a
+ * choice of the image format row, so that (and any other unknown value) falls back to PNG.
+ */
+export function normalizeExportPrefs(raw: unknown): ExportPrefs {
+  const d = DEFAULT_EXPORT_PREFS
+  if (!isRec(raw)) return { ...d }
+  const scale = typeof raw.scale === 'number' ? Math.round(raw.scale) : d.scale
+  return {
+    format: RASTER_FORMATS.includes(raw.format as never) ? (raw.format as ExportPrefs['format']) : d.format,
+    quality: typeof raw.quality === 'number' && Number.isFinite(raw.quality) ? clamp(raw.quality, 0.1, 1) : d.quality,
+    scale: clamp(scale, 1, 4),
+    svgMode: SVG_MODES.includes(raw.svgMode as never) ? (raw.svgMode as ExportPrefs['svgMode']) : d.svgMode,
   }
 }

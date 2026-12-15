@@ -32,11 +32,15 @@ src/state/     types.ts (the data model), defaults.ts (presets, effect defaults)
                migrates old documents), store.ts (zustand: document, undo/redo, prefs, UI flags), effects.ts, randomize.ts
 src/gl/        engine.ts (pass graph from the effect stack), nodes/* (TSL shader modules), color.ts, context.ts,
                tsl.ts (loosely-typed TSL facade), quality.ts + benchmark.ts (preview resolution), renderer.ts, Scene.tsx (R3F canvas)
-src/export/    encode.ts, raster.ts (offscreen render + readback), exportImage.ts (orchestration), svg.ts, size.ts
+src/export/    encode.ts, avif.ts + avif.worker.ts + avifClient.ts (AVIF via WASM worker), raster.ts (offscreen render + readback),
+               exportImage.ts (exportImage / exportSvg orchestration), svg.ts, size.ts
 src/ui/        Sidebar (Colors, Effects), RightSidebar (Canvas above Export), Workspace (artboard, zoom/pan, resize handles),
                Toolbar, ColorHandles, EffectsPanel (drag-reorderable stack), bound.tsx (store-bound form fields), sizePresets.ts
 src/components/ui/   shadcn components (generated, a few hand-edited, see below)
-scripts/verify/      Playwright + sharp harness: UI end-to-end and WebGPU/WebGL2 render parity (own package.json)
+src/pwa.ts           service worker registration + update prompt, install-prompt capture, online status hook
+public/              favicon, icons/ (PWA icons), apple-touch-icon.png (generated, see scripts/icons/)
+scripts/verify/      Playwright + sharp harness: UI end-to-end, WebGPU/WebGL2 render parity, offline/PWA (own package.json)
+scripts/icons/       regenerates the PWA icons from public/favicon.svg
 ```
 
 ## Invariants that are easy to break
@@ -65,13 +69,24 @@ These were each learned the hard way. Breaking one usually fails *silently* (wro
 - **Fonts**: General Sans is hot-linked from Fontshare in `index.html` (not on npm; the build sandbox could not reach it). JetBrains Mono is self-hosted. Falls back to system sans.
 - **No React StrictMode** (`main.tsx`): it would create and destroy the GPU device twice in dev.
 - **Dev hook**: in `npm run dev` only, `window.__gt = { gl, engine, store, renderPixels, defaults, buildSvg, makeEffect, presets }` (see `gl/Scene.tsx`). The verification scripts depend on it; it is tree-shaken from production builds.
-- **Lazy loading**: `gl/Scene` and `export/raster` pull in three.js and are loaded on demand so the UI paints first. Keep three.js imports out of `ui/`, `state/` and `export/{encode,size,svg,exportImage}.ts`. `import type` is fine.
+- **Lazy loading**: `gl/Scene` and `export/raster` pull in three.js and are loaded on demand so the UI paints first. Keep three.js imports out of `ui/`, `state/` and `export/{encode,size,svg,exportImage,avif*}.ts`. `import type` is fine.
+- **AVIF**: no browser can encode it from a canvas (Chrome's `toBlob('image/avif')` silently returns a PNG), so `export/avif.ts` uses `@jsquash/avif` (libavif WASM). It runs in a throwaway module worker (`avif.worker.ts`, started by `avifClient.ts`) because the encoder is synchronous, and is loaded only on AVIF export. `vite.config.ts` therefore has `optimizeDeps.exclude: ['@jsquash/avif']` (pre-bundling breaks its `new URL('….wasm', import.meta.url)`) and `worker.format: 'es'` (the worker uses a dynamic import). The library reads only `data.buffer` and ignores `byteOffset`, so `encodeAvif` copies views first; a test guards this. Speed is fixed at 8: file size is the same from 6 to 10 but speed 6 is ~4x slower and 5 is a 60 s cliff. With cross-origin-isolation headers (COOP/COEP) it switches to its multi-threaded build automatically; both paths were tested on the production build.
+- **Offline / PWA** (`vite-plugin-pwa`, config in `vite.config.ts`, runtime in `src/pwa.ts`):
+  - **Production only.** `registerPwa()` returns early unless `import.meta.env.PROD`; dev has no service worker (a stale one would serve old modules). `e2e.mjs` checks that. Try it with `npm run build && npm run preview`.
+  - **Everything is precached**, including lazy chunks and both AVIF `.wasm` files (~9.9 MiB raw, 31 entries). `globPatterns` lists the extensions: **a new asset type (e.g. `.ttf`, `.avif`, `.json`) must be added there or it won't work offline.** `maximumFileSizeToCacheInBytes` is raised to 6 MiB because the default 2 MiB cap would silently skip the WASM. If install size ever matters, the multi-threaded `avif_enc_mt*` files are only used on cross-origin-isolated hosts and could be excluded in favour of runtime caching.
+  - **`registerType: 'prompt'`**: a new service worker waits; the user presses Reload in the toast (`onNeedRefresh`), which calls `updateServiceWorker(true)`. Do not switch to auto-update/skipWaiting: it reloads pages mid-edit. Navigations fall back to `index.html`.
+  - **Fontshare** (General Sans) is cross-origin and only cached at runtime: `fontshare-css` (StaleWhileRevalidate) and `fontshare-fonts` (CacheFirst), both accepting opaque responses (the stylesheet link is no-cors). A page that is not yet controlled by the worker bypasses it, so the font is cached from the *second* online visit. The robust fix is self-hosting the woff2 files (then precache handles them).
+  - **Registration happens in `App`'s effect**, after mount, so the toasts have a `<Toaster>`.
+  - **Dev audit note:** `workbox-build` brings `glob`/`minimatch` advisories (4 moderate, build-time only; `npm audit --omit=dev` is clean). The offered fix downgrades `vite-plugin-pwa` below Vite 8 support, so it was not applied.
+  - **Icons** are generated PNGs (`scripts/icons/generate.mjs`); maskable/Apple icons are full-bleed because the OS applies the mask. Regenerate after changing `favicon.svg`.
+  - Verify with `scripts/verify/pwa.mjs` (serves `dist/`, goes offline, exports PNG/AVIF/SVG, tests the update prompt and font caching against a local Fontshare stand-in).
+- **SVG is not an image format.** `RASTER_FORMATS` is `png | jpeg | webp | avif`; SVG has its own panel, button (`exportSvg`) and `svgMode` pref in `ui/ExportPanel.tsx`. `droppedByNativeSvg()` (also used by the UI) lists the effects the vector approximation can't draw. Saved prefs go through `normalizeExportPrefs` (an old `format: 'svg'` becomes PNG).
 - **Comments**: only where the *why* isn't obvious. The code already follows that; keep it.
 - **Tests**: vitest runs in node, so GPU code can't be tested there. Factor decisions into pure functions (`topologyKey`, `pickTier`, `exportSize`, `matchPreset`…) and test those; verify shaders with `scripts/verify`.
 
 ## Status and known gaps
 
-Done: colour layers (5 shapes, 13 blend modes, OKLab/sRGB/linear), ordered repeatable effect stack (warp 2D/3D, fluted glass, glitch, chromatic aberration, glow, vignette, halftone, dithering, grain), draggable artboard + size presets, preview-quality tiers with an automatic benchmark, PNG/JPEG/WebP/SVG export, undo/redo, presets, share links, autosave, migration of older saved documents.
+Done: installable, offline-capable PWA, colour layers (5 shapes, 13 blend modes, OKLab/sRGB/linear), ordered repeatable effect stack (warp 2D/3D, fluted glass, glitch, chromatic aberration, glow, vignette, halftone, dithering, grain), draggable artboard + size presets, preview-quality tiers with an automatic benchmark, PNG/JPEG/WebP/SVG export, undo/redo, presets, share links, autosave, migration of older saved documents.
 
 Things a future agent should know are **unverified or open**:
 
@@ -83,5 +98,6 @@ Things a future agent should know are **unverified or open**:
 - Export is capped at 8192 px per side and 36 MP (`state/types.ts`); there is no tiled rendering.
 - The UI is desktop-only (fixed 340px + 280px side panels); no responsive layout.
 - No CI yet; `scripts/verify` is run by hand.
+- **PWA**: verified in headless Chromium only (offline reload, exports, update prompt). Not tried on Safari/iOS, on a real installed app, or on a real host. General Sans is only guaranteed offline after a second online visit (see above). The UI is not responsive, so the installed app on a phone is cramped.
 
 Ideas not started: animation (time scrubber, keyframes, video export via WebCodecs, all through `time`), per-effect mix/opacity, effect presets, image/text layers, tiled export, self-hosted General Sans.

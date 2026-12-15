@@ -14,7 +14,7 @@ const ARGS = {
   webgl: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
 }
 
-export const launch = (backend) => chromium.launch({ args: ARGS[backend] })
+export const launch = (backend, extraArgs = []) => chromium.launch({ args: [...ARGS[backend], ...extraArgs] })
 
 /** Opens the app and waits for the dev hook (`window.__gt`, only present in `npm run dev`). */
 export async function openApp(browser, backend, { viewport = { width: 1440, height: 900 }, acceptDownloads = false } = {}) {

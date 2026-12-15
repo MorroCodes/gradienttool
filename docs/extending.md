@@ -41,7 +41,9 @@ If the effect only moves coordinates (a warp), also decide whether it can be fol
 
 ## Add an export format
 
-`EXPORT_FORMATS` (`state/types.ts`) → `MIME` and `encodeImage` in `export/encode.ts` → branch in `runExport` (`export/exportImage.ts`) → labels in `ui/ExportPanel.tsx` → an export check in `scripts/verify/e2e.mjs`.
+**Raster image format**: add it to `RASTER_FORMATS` (`state/types.ts`; `normalizeExportPrefs` picks it up) → `encodeImage` in `export/encode.ts`. If browsers can encode it from a canvas, add its MIME to `CANVAS_MIME`; if not (AVIF is the example), add an encoder module + worker like `export/avif*.ts`, keep it lazy, and check `vite.config.ts` copes with any WASM it ships (`optimizeDeps.exclude`, `worker.format`). Then `FORMAT_LABELS` / `LOSSY` / `FLATTENS_ALPHA` in `ui/ExportPanel.tsx`, an export check in `scripts/verify/e2e.mjs` (decode the real download with sharp) and a node unit test of the encoder if it runs there (see `avif.test.ts`: Node needs the .wasm handed to `init`).
+
+**Vector format**: it does not belong in the image format row. Follow the SVG pattern: its own function in `exportImage.ts`, its own panel and button in `ui/ExportPanel.tsx`, and a way to tell the user what is not supported.
 
 ## Change the document schema
 
@@ -58,3 +60,11 @@ Mutations of `Settings` go through `commit(next, key)`. The `key` groups rapid c
 ## Add a shadcn component
 
 `npx shadcn@latest add <name>`. The style is Base UI based; API differs from Radix-flavoured examples you may remember (`onValueChange` payloads, `render` prop instead of `asChild`, arrays for slider/toggle-group values). Re-adding an existing component overwrites our hand edits; see `AGENTS.md` for the list.
+
+## Add a new kind of static asset or lazy chunk
+
+New JS chunks and imported assets are picked up by the service worker automatically **if their extension is in `workbox.globPatterns`** (`vite.config.ts`: `js,css,html,wasm,woff2,svg,png,webmanifest`). Add the extension there for anything else (fonts in other formats, JSON data, etc.), keep each file under `maximumFileSizeToCacheInBytes` (6 MiB) or raise it, and then run `node scripts/verify/pwa.mjs` after `npm run build`: it fails if the app can no longer load or export offline. Resources fetched from other origins are *not* available offline unless they get a `runtimeCaching` rule.
+
+## Change the app icon
+
+Edit `public/favicon.svg`, then `npm i --no-save sharp && node scripts/icons/generate.mjs` to regenerate `public/icons/*` and `public/apple-touch-icon.png`.

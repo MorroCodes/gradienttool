@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultSettings } from './defaults'
-import { clampSize, normalizeSettings, parseHex } from './normalize'
+import { clampSize, DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings, parseHex } from './normalize'
 import { MAX_PIXELS, MAX_SIZE, MIN_SIZE, type Effect } from './types'
 
 describe('parseHex', () => {
@@ -109,5 +109,27 @@ describe('normalizeSettings', () => {
   it('assigns ids to layers that lack one', () => {
     const s = normalizeSettings({ layers: [{ hex: '#ffffff' }, { hex: '#000000' }] })
     expect(new Set(s.layers.map((l) => l.id)).size).toBe(2)
+  })
+})
+
+describe('normalizeExportPrefs', () => {
+  it('returns defaults for missing or malformed data', () => {
+    expect(normalizeExportPrefs(undefined)).toEqual(DEFAULT_EXPORT_PREFS)
+    expect(normalizeExportPrefs('nope')).toEqual(DEFAULT_EXPORT_PREFS)
+  })
+
+  it('keeps valid choices, including AVIF', () => {
+    const p = normalizeExportPrefs({ format: 'avif', quality: 0.5, scale: 3, svgMode: 'embedded' })
+    expect(p).toEqual({ format: 'avif', quality: 0.5, scale: 3, svgMode: 'embedded' })
+  })
+
+  it('replaces the retired svg image format with PNG', () => {
+    expect(normalizeExportPrefs({ format: 'svg', scale: 2 })).toMatchObject({ format: 'png', scale: 2 })
+  })
+
+  it('clamps out-of-range numbers and rejects unknown values', () => {
+    const p = normalizeExportPrefs({ format: 'gif', quality: 9, scale: 40, svgMode: 'fancy' })
+    expect(p).toEqual({ ...DEFAULT_EXPORT_PREFS, quality: 1, scale: 4 })
+    expect(normalizeExportPrefs({ quality: -3, scale: 0 })).toMatchObject({ quality: 0.1, scale: 1 })
   })
 })

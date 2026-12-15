@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultSettings, makeEffect, makeLayer } from '@/state/defaults'
 import { SHAPES, type Settings } from '@/state/types'
-import { buildSvg, embedRasterSvg, falloff } from './svg'
+import { buildSvg, droppedByNativeSvg, embedRasterSvg, falloff } from './svg'
 
 const plain = (): Settings => {
   const s = createDefaultSettings()
@@ -117,6 +117,20 @@ describe('buildSvg', () => {
     const { svg } = buildSvg(s, 10, 10)
     expect(svg.match(/<filter id="fx\d"/g)).toHaveLength(2)
     expect(svg).toMatch(/values="0\.5\d* 0/)
+  })
+})
+
+describe('droppedByNativeSvg', () => {
+  it('lists only enabled effects the native export cannot draw, with repeat numbering', () => {
+    const s = plain()
+    s.effects = [makeEffect('glow'), makeEffect('fluted'), makeEffect('fluted'), makeEffect('halftone', { enabled: false }), makeEffect('warp2d', { type: 'swirl' })]
+    expect(droppedByNativeSvg(s)).toEqual(['Fluted glass 1', 'Fluted glass 2', 'Warp 2D (swirl)'])
+  })
+
+  it('agrees with what buildSvg reports', () => {
+    const s = plain()
+    s.effects = [makeEffect('chromatic'), makeEffect('vignette')]
+    expect(droppedByNativeSvg(s)).toEqual(buildSvg(s, 10, 10).dropped)
   })
 })
 

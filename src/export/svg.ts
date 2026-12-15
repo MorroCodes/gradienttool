@@ -157,6 +157,18 @@ const hexToRgb = (hex: string) => {
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
 }
 
+const SVG_NATIVE_KINDS = new Set(['warp2d', 'glow', 'vignette', 'grain'])
+
+/** Enabled effects that native SVG can't reproduce, named as in the effect list (the swirl warp is the one unsupported warp 2D mode). */
+export function droppedByNativeSvg(s: Pick<Settings, 'effects'>): string[] {
+  const enabled = enabledEffects(s)
+  const names = effectNames(enabled)
+  return enabled.flatMap((e, i) => {
+    if (e.kind === 'warp2d' && e.type === 'swirl') return [`${names[i]} (swirl)`]
+    return SVG_NATIVE_KINDS.has(e.kind) ? [] : [names[i]]
+  })
+}
+
 /**
  * Builds an SVG that approximates the document using native gradients, blend modes and filters.
  * Shader-only effects (3D warp, fluted glass, glitch, chromatic aberration, halftone, dithering)
@@ -166,8 +178,6 @@ export function buildSvg(s: Settings, width: number, height: number): SvgResult 
   const W = s.width
   const H = s.height
   const c: Ctx = { W, H, defs: [] }
-  const dropped: string[] = []
-
   const body = s.layers
     .filter((l) => l.visible)
     .map((l, i) => {
@@ -191,15 +201,11 @@ export function buildSvg(s: Settings, width: number, height: number): SvgResult 
   let art = `<g style="isolation:isolate">\n    ${bg}\n    ${body}\n  </g>`
 
   // Each effect wraps everything below it, mirroring the order of the render pipeline.
-  const names = effectNames(enabledEffects(s))
   enabledEffects(s).forEach((e, i) => {
     const id = `fx${i}`
     switch (e.kind) {
       case 'warp2d': {
-        if (e.type === 'swirl') {
-          dropped.push(`${names[i]} (swirl)`)
-          break
-        }
+        if (e.type === 'swirl') break
         const freq = (e.scale * (e.type === 'sine' ? 1.6 : 0.9)) / H
         c.defs.push(
           `<filter id="${id}" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">` +
@@ -252,7 +258,8 @@ export function buildSvg(s: Settings, width: number, height: number): SvgResult 
         break
       }
       default:
-        dropped.push(names[i])
+        // Reported by droppedByNativeSvg.
+        break
     }
   })
 
@@ -265,7 +272,7 @@ export function buildSvg(s: Settings, width: number, height: number): SvgResult 
     `</svg>`,
   ].join('\n')
 
-  return { svg, dropped }
+  return { svg, dropped: droppedByNativeSvg(s) }
 }
 
 export function embedRasterSvg(dataUrl: string, width: number, height: number): string {

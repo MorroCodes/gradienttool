@@ -1,4 +1,5 @@
-import type { ExportFormat } from '@/state/types'
+import type { RasterFormat } from '@/state/types'
+import { encodeAvifInWorker } from './avifClient'
 
 export interface RenderedImage {
   width: number
@@ -7,13 +8,17 @@ export interface RenderedImage {
   data: Uint8ClampedArray
 }
 
-const MIME: Record<Exclude<ExportFormat, 'svg'>, string> = {
+/** Formats the browser can encode from a canvas. AVIF is not one of them (see avif.ts). */
+const CANVAS_MIME = {
   png: 'image/png',
   jpeg: 'image/jpeg',
   webp: 'image/webp',
-}
+} as const
 
-export const extensionFor = (format: ExportFormat) => (format === 'jpeg' ? 'jpg' : format)
+export const extensionFor = (format: RasterFormat) => (format === 'jpeg' ? 'jpg' : format)
+
+/** Formats that can't hold transparency; it is flattened onto the background colour. */
+export const FLATTENS_ALPHA: readonly RasterFormat[] = ['jpeg']
 
 const canvasToBlob = (canvas: HTMLCanvasElement, mime: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Encoding failed'))), mime, quality))
@@ -23,13 +28,13 @@ const hexToBytes = (hex: string): [number, number, number] => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
-/** Encodes pixels as PNG/JPEG/WebP. JPEG has no alpha, so transparent areas are flattened onto the background colour. */
-export async function encodeImage(
-  image: RenderedImage,
-  format: Exclude<ExportFormat, 'svg'>,
-  quality: number,
-  flattenHex: string,
-): Promise<Blob> {
+/** Encodes pixels as PNG/JPEG/WebP (canvas) or AVIF (WASM worker). JPEG has no alpha, so transparent areas are flattened onto the background colour. */
+export async function encodeImage(image: RenderedImage, format: RasterFormat, quality: number, flattenHex: string): Promise<Blob> {
+  if (format === 'avif') {
+    // The worker takes ownership of the buffer, so give it a copy; callers may still use `image`.
+    return encodeAvifInWorker({ data: image.data.slice(), width: image.width, height: image.height, quality })
+  }
+
   const canvas = document.createElement('canvas')
   canvas.width = image.width
   canvas.height = image.height
@@ -37,7 +42,7 @@ export async function encodeImage(
   if (!ctx) throw new Error('2D canvas unavailable')
 
   const pixels = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height)
-  if (format === 'jpeg') {
+  if (FLATTENS_ALPHA.includes(format)) {
     const [r, g, b] = hexToBytes(flattenHex)
     const d = pixels.data
     for (let i = 0; i < d.length; i += 4) {
@@ -50,9 +55,11 @@ export async function encodeImage(
   }
   ctx.putImageData(pixels, 0, 0)
 
-  const blob = await canvasToBlob(canvas, MIME[format], format === 'png' ? undefined : quality)
+  const mime = CANVAS_MIME[format]
+  const blob = await canvasToBlob(canvas, mime, format === 'png' ? undefined : quality)
   canvas.width = canvas.height = 0
-  if (blob.type !== MIME[format]) throw new Error(`This browser can't encode ${format.toUpperCase()}`)
+  // Browsers silently fall back to PNG for formats they can't encode.
+  if (blob.type !== mime) throw new Error(`This browser can't encode ${format.toUpperCase()}`)
   return blob
 }
 

@@ -149,12 +149,24 @@ export interface Option<T extends string> {
   label: string
 }
 
-export function SelectField<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly Option<T>[]; onChange: (v: T) => void }) {
+export function SelectField<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  triggerClassName,
+}: {
+  label: string
+  value: T
+  options: readonly Option<T>[]
+  onChange: (v: T) => void
+  triggerClassName?: string
+}) {
   return (
     <div className="flex items-center justify-between gap-2 text-xs">
       <span className="shrink-0 text-muted-foreground">{label}</span>
       <Select value={value} items={options as Option<T>[]} onValueChange={(v) => v && onChange(v as T)}>
-        <SelectTrigger size="sm" aria-label={label} className="w-40 text-xs">
+        <SelectTrigger size="sm" aria-label={label} className={cn('w-40 text-xs', triggerClassName)}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
