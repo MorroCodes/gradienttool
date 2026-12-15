@@ -15,6 +15,7 @@ import {
   GlowPanel,
   GrainPanel,
   HalftonePanel,
+  LensPanel,
   VignettePanel,
   Warp2DPanel,
   Warp3DPanel,
@@ -28,6 +29,8 @@ function EffectBody({ effect }: { effect: Effect }): ReactElement {
       return <Warp2DPanel effect={effect} />
     case 'warp3d':
       return <Warp3DPanel effect={effect} />
+    case 'lens':
+      return <LensPanel effect={effect} />
     case 'fluted':
       return <FlutedPanel effect={effect} />
     case 'glitch':

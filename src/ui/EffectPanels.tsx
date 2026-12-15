@@ -42,6 +42,20 @@ export function Warp3DPanel({ effect }: { effect: Effect<'warp3d'> }) {
   )
 }
 
+export function LensPanel({ effect }: { effect: Effect<'lens'> }) {
+  return (
+    <FieldGroup>
+      <NumField effect={effect} field="amount" label="Distortion" min={-1} max={1} step={0.01} />
+      <p className="-mt-1.5 text-[11px] text-muted-foreground">Positive bulges the image like a barrel, negative pinches it like a pincushion.</p>
+      <NumField effect={effect} field="zoom" label="Zoom" min={0.25} max={3} step={0.01} />
+      <BoolField effect={effect} field="repeat" label="Repeat background" />
+      <p className="-mt-1.5 text-[11px] text-muted-foreground">Off leaves the area outside the image empty: a barrel with a zoom below 1 becomes a globe.</p>
+      <NumField effect={effect} field="cx" label="Centre X" min={0} max={1} step={0.01} displayScale={100} unit="%" />
+      <NumField effect={effect} field="cy" label="Centre Y" min={0} max={1} step={0.01} displayScale={100} unit="%" />
+    </FieldGroup>
+  )
+}
+
 export function FlutedPanel({ effect }: { effect: Effect<'fluted'> }) {
   return (
     <FieldGroup>

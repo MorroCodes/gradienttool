@@ -70,6 +70,20 @@ export interface Warp3D {
   fresnel: number
 }
 
+/** Radial lens distortion: positive amounts bulge the image like a barrel, negative ones pinch it like a pincushion. */
+export interface Lens {
+  enabled: boolean
+  /** -1 (strongest pincushion) .. 1 (strongest barrel). The effect grows with the square of this. */
+  amount: number
+  /** Extra magnification on top of the automatic fill that keeps the frame covered. */
+  zoom: number
+  /** On: the frame stays covered (a barrel is scaled up to fill it). Off: the area outside the image is left empty, which turns a barrel into a globe. */
+  repeat: boolean
+  /** Optical centre as a fraction of the artboard. */
+  cx: number
+  cy: number
+}
+
 export const FLUTE_PROFILES = ['round', 'wavy', 'triangle'] as const
 export type FluteProfile = (typeof FLUTE_PROFILES)[number]
 
@@ -176,12 +190,13 @@ export interface Grain {
   mono: boolean
 }
 
-export const EFFECT_TYPES = ['warp2d', 'warp3d', 'fluted', 'glitch', 'chromatic', 'glow', 'vignette', 'halftone', 'dither', 'grain'] as const
+export const EFFECT_TYPES = ['warp2d', 'warp3d', 'lens', 'fluted', 'glitch', 'chromatic', 'glow', 'vignette', 'halftone', 'dither', 'grain'] as const
 export type EffectType = (typeof EFFECT_TYPES)[number]
 
 export interface EffectParams {
   warp2d: Warp2D
   warp3d: Warp3D
+  lens: Lens
   fluted: FlutedGlass
   glitch: Glitch
   chromatic: Chromatic

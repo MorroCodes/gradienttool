@@ -30,7 +30,7 @@ Blend modes match CSS `mix-blend-mode` (multiply, screen, overlay, dodge, burn, 
 
 **Effects** – a stack you control. Add as many as you like, use the same effect several times, drag them (or use the arrow keys on the grip) to change the order, and switch each one on or off with its checkbox. Effects are applied from top to bottom, so order changes the result: *Fluted glass → Warp 2D (swirl)* twists the flutes themselves, while *Warp 2D → Fluted glass* leaves them straight over a swirled gradient.
 
-Available: warp 2D (liquid / noise / waves / swirl), warp 3D (tilt, perspective, displaced surface with lighting), fluted glass, glitch, chromatic aberration, glow, vignette, halftone (mono / colour dots / CMYK), dithering (Bayer 2/4/8, blue noise, white noise) and grain.
+Available: warp 2D (liquid / noise / waves / swirl), warp 3D (tilt, perspective, displaced surface with lighting), lens distortion (barrel / pincushion, adjustable centre and zoom, optionally leaving the outside empty for a globe look), fluted glass, glitch, chromatic aberration, glow, vignette, halftone (mono / colour dots / CMYK), dithering (Bayer 2/4/8, blue noise, white noise) and grain.
 
 Warps at the very top of the stack move the gradient's own coordinates, so they stay perfectly sharp. A warp placed after another effect resamples the image produced so far (edges mirror), which is what lets it distort things like glass.
 
@@ -58,7 +58,7 @@ src/
     engine.ts        builds one pass per enabled effect from the stack, renders to the canvas or an offscreen target
     nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, post (vignette, halftone, dither, grain, output)
   export/   raster encoding, SVG generation, export sizing
-  ui/       sidebars (colours, effect stack, canvas + export), artboard (resize, zoom/pan, colour handles), toolbar
+  ui/       sidebars (colours, effect stack, canvas + export), artboard (resize, zoom/pan, colour handles, hideable for a clean view), toolbar
 scripts/verify/   Playwright harness: UI end-to-end and WebGPU/WebGL2 render parity
 ```
 

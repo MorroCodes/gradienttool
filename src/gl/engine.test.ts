@@ -39,6 +39,15 @@ describe('topologyKey', () => {
     }
   })
 
+  it('treats a lens as a plain shader-graph member: sliders and the repeat switch are uniforms, position in the stack is not', () => {
+    const a = withStack('lens', 'glow')
+    const b = withStack('lens', 'glow')
+    Object.assign(b.effects[0], { amount: -0.8, zoom: 2, cx: 0.1, cy: 0.9, repeat: false })
+    expect(topologyKey(b)).toBe(topologyKey(a))
+    expect(topologyKey(withStack('glow', 'lens'))).not.toBe(topologyKey(a))
+    expect(topologyKey(withStack('glow'))).not.toBe(topologyKey(a))
+  })
+
   it('depends on the order of effects', () => {
     expect(topologyKey(withStack('fluted', 'warp2d'))).not.toBe(topologyKey(withStack('warp2d', 'fluted')))
   })

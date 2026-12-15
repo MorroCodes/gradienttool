@@ -29,7 +29,8 @@ base pass ─► effect pass 1 ─► effect pass 2 ─► … ─► output pas
 
 - **Base pass** (`nodes/gradient.ts`): evaluates all visible layers per pixel with W3C blend functions, compositing with straight colour + alpha (`Cs' = mix(Cs, B(Cb, Cs), αb)`, `αo = αs + αb(1-αs)`). Colour is blended in sRGB-encoded values (CSS-like) or linear light; for OKLab only the final alpha mix happens in OKLab. Output is linear premultiplied RGBA.
 - **One pass per enabled effect**, ping-ponging between two half-float render targets (`rt0`, `rt1`, mirrored-repeat so warps and refraction don't smear border pixels). Modules: `nodes/warp.ts` (post-pass warps), `nodes/distort.ts` (fluted glass, glitch, chromatic aberration), `nodes/glow.ts` (blur pyramid + composite), `nodes/post.ts` (vignette, halftone, dither, grain, output).
-- **Leading warps are folded into the base pass.** The run of warp 2D/3D effects at the start of the stack changes only *coordinates*, so it is evaluated inside the gradient shader: perfectly sharp, no extra passes. They are applied in reverse order (see `AGENTS.md` invariant 4). A warp after any other effect is a normal pass that resamples the image so far.
+- **Leading coordinate effects are folded into the base pass.** The run of warp 2D/3D and lens effects at the start of the stack changes only *coordinates*, so it is evaluated inside the gradient shader: perfectly sharp, no extra passes. They are applied in reverse order (see `AGENTS.md` invariant 4). A coordinate effect after any other effect is a normal pass that resamples the image so far.
+- **Lens distortion** (`gl/lens.ts`, `gl/nodes/lens.ts`) maps each output position to `C + d·(1 + a·r²)^e·scale`, with `r` normalised to the farthest frame corner so the result doesn't depend on aspect or centre. `e = +½` is a barrel, `e = -½` a pincushion, and `a = 9·amount²`, so the far corner is sampled at up to 3.2× (or 1/3.2×) its distance. This family is increasing for any `a`, so unlike the classic `1 + k·r²` polynomial (which folds over itself for pincushion below k = -1/3) it can be pushed far. With *Repeat background* on, a barrel gets an automatic `1/√(1+a)` fill so the edges never show at zoom ≥ 1. With it off there is no fill and everything sampled outside the frame is replaced by the document background (premultiplied, so a transparent document stays transparent), with a one-pixel `fwidth`-based antialiased edge: a barrel at zoom ≤ 1 then looks like a globe. The switch is a uniform, so toggling it never rebuilds shaders.
 - **Glow** (`GlowChain`): bright-pass + progressive 2x box downsample to a fixed ~320px buffer, then a 5-level blurred pyramid; the composite pass adds the weighted levels back. Because the pyramid is always ~320px wide, glow size is a fixed fraction of the image at any resolution. Pass counts depend on the output size, but sizes are uniforms, so resizing never recompiles; materials are rebuilt only if the number of downsample steps changes.
 - **Output pass**: converts to straight sRGB, optionally premultiplies (canvas) and writes to the canvas or an export target.
 
@@ -52,7 +53,7 @@ Stack = linear premultiplied half-float. Halftone/dither/grain read it as straig
 
 ### Backends
 
-TSL compiles to WGSL (WebGPU) or GLSL (WebGL2) from the same graph. Both backends were compared pixel for pixel across 25 stacks (`scripts/verify/parity.mjs`); remaining differences are ≤ 1/255. `Scene.tsx` creates the renderer with R3F's async `gl` factory (`WebGPURenderer.init()`); three falls back to WebGL2 by itself when WebGPU is unavailable, or when `?backend=webgl` forces it. R3F runs `frameloop="demand"`; `EngineDriver` renders in a priority-1 `useFrame` (which stops R3F rendering its own empty scene) and invalidates on store changes.
+TSL compiles to WGSL (WebGPU) or GLSL (WebGL2) from the same graph. Both backends were compared pixel for pixel across 33 stacks (`scripts/verify/parity.mjs`); remaining differences are ≤ 1/255. `Scene.tsx` creates the renderer with R3F's async `gl` factory (`WebGPURenderer.init()`); three falls back to WebGL2 by itself when WebGPU is unavailable, or when `?backend=webgl` forces it. R3F runs `frameloop="demand"`; `EngineDriver` renders in a priority-1 `useFrame` (which stops R3F rendering its own empty scene) and invalidates on store changes.
 
 ## 3. Preview resolution (`gl/quality.ts`, `gl/benchmark.ts`, `hooks/useAdaptiveInteraction.ts`)
 
@@ -89,7 +90,7 @@ Layout (`App.tsx`): left `Sidebar` (Colors accordion, then the Effects stack), c
 |---|---|---|
 | TSL graphs, not hand-written WGSL | one source for WebGPU + WebGL2 | raw WGSL |
 | One pass per effect | arbitrary order and repeats fall out for free | the earlier fused "final" pass (faster, but a fixed order) |
-| Fold leading warps into the gradient | exactness and speed for the common case | always resampling (blurs, costs a pass) |
+| Fold leading warps and lens into the gradient | exactness and speed for the common case | always resampling (blurs, costs a pass) |
 | Own glow pyramid at a fixed size | resolution-independent look | three's `BloomNode` (tied to drawing-buffer size), mip-chain sampling (needs mip generation on render targets) |
 | `kind` discriminant | `type` clashes with warp 2D's parameter | `type` |
 | Effects bound by position, not id | reorder without rebuild | id binding |

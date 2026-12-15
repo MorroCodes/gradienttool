@@ -21,7 +21,7 @@ Example: a "pixelate" effect.
 9. **Tests**: `normalize.test.ts` (enum fallback), `engine.test.ts` if there are compile-time options (`topologyKey` changes), `svg.test.ts` (dropped list or the new filter). Add a case to `CASES` in `scripts/verify/parity.mjs` so both backends are compared.
 10. **Docs**: README effect list; `docs/architecture.md` if it introduces a new concept.
 
-If the effect only moves coordinates (a warp), also decide whether it can be folded into the gradient (see `createBasePass`); if so remember the **reverse-order** rule.
+If the effect only moves coordinates (a warp, the lens), also decide whether it can be folded into the gradient: add its kind to `COORDINATE_KINDS`, give `createBasePass` a module for it (see `gl/nodes/lens.ts` for the smallest example) and remember the **reverse-order** rule. Keep the maths in a pure function so it can be unit-tested (`gl/lens.ts`).
 
 ## Add a layer shape
 

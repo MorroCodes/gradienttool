@@ -127,6 +127,12 @@ describe('droppedByNativeSvg', () => {
     expect(droppedByNativeSvg(s)).toEqual(['Fluted glass 1', 'Fluted glass 2', 'Warp 2D (swirl)'])
   })
 
+  it('cannot draw a lens', () => {
+    const s = plain()
+    s.effects = [makeEffect('lens'), makeEffect('glow')]
+    expect(droppedByNativeSvg(s)).toEqual(['Lens distortion'])
+  })
+
   it('agrees with what buildSvg reports', () => {
     const s = plain()
     s.effects = [makeEffect('chromatic'), makeEffect('vignette')]

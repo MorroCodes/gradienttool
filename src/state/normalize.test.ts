@@ -79,6 +79,12 @@ describe('normalizeSettings', () => {
     expect((s.effects[2] as Effect<'fluted'>).count).toBe(40)
   })
 
+  it('fills in missing lens fields from the defaults and keeps valid ones', () => {
+    const s = normalizeSettings({ effects: [{ id: 'l', kind: 'lens', amount: -0.6, cx: 'left', repeat: false }] })
+    expect(s.effects).toHaveLength(1)
+    expect(s.effects[0]).toMatchObject({ id: 'l', kind: 'lens', enabled: true, amount: -0.6, zoom: 1, repeat: false, cx: 0.5, cy: 0.5 })
+  })
+
   it('discards unknown effect kinds and repairs duplicate or missing ids', () => {
     const s = normalizeSettings({ effects: [{ id: 'same', kind: 'glow' }, { id: 'same', kind: 'grain' }, { kind: 'laser' }, { kind: 'vignette' }, 'junk'] })
     expect(s.effects.map((e) => e.kind)).toEqual(['glow', 'grain', 'vignette'])

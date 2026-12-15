@@ -200,18 +200,20 @@ export function Workspace() {
           </div>
           {showHandles && !resizing && <ColorHandles width={cssW} height={cssH} />}
 
-          {HANDLES.map((h) => (
-            <div
-              key={h.id}
-              data-testid={`resize-${h.id}`}
-              className={cn('absolute z-20 touch-none', h.className, h.id.length === 2 && 'rounded-sm border border-white/80 bg-neutral-900 shadow')}
-              style={{ cursor: h.cursor }}
-              onPointerDown={(e) => startResize(e, h.dir)}
-              onPointerMove={moveResize}
-              onPointerUp={endResize}
-              onPointerCancel={endResize}
-            />
-          ))}
+          {/* Hidden with the colour handles for a clean view; kept mounted during a drag so pointer capture survives. */}
+          {(showHandles || resizing) &&
+            HANDLES.map((h) => (
+              <div
+                key={h.id}
+                data-testid={`resize-${h.id}`}
+                className={cn('absolute z-20 touch-none', h.className, h.id.length === 2 && 'rounded-sm border border-white/80 bg-neutral-900 shadow')}
+                style={{ cursor: h.cursor }}
+                onPointerDown={(e) => startResize(e, h.dir)}
+                onPointerMove={moveResize}
+                onPointerUp={endResize}
+                onPointerCancel={endResize}
+              />
+            ))}
 
           {resizing && (
             <div className="pointer-events-none absolute -bottom-9 left-1/2 -translate-x-1/2 rounded-md bg-black/80 px-2 py-1 font-mono text-xs text-white" data-testid="size-badge">

@@ -38,6 +38,7 @@ export const EFFECT_DEFAULTS: { [K in EffectType]: EffectParams[K] } = {
     lightHeight: 0.6,
     fresnel: 0.3,
   },
+  lens: { enabled: true, amount: 0.5, zoom: 1, repeat: true, cx: 0.5, cy: 0.5 },
   fluted: { enabled: true, count: 28, angle: 0, strength: 0.75, profile: 'round', frost: 0.15, highlight: 0, gap: 0.25 },
   glitch: { enabled: true, amount: 0.35, slices: 24, shift: 0.06, rgb: 0.35, scanlines: 0.2, speed: 1 },
   chromatic: { enabled: true, mode: 'radial', amount: 0.012, angle: 0, cx: 0.5, cy: 0.5, spectral: true },

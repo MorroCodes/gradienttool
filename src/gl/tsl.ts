@@ -26,6 +26,7 @@ export const step: N = t.step
 export const clamp: N = t.clamp
 export const saturate: N = t.saturate
 export const abs: N = t.abs
+export const fwidth: N = t.fwidth
 export const sin: N = t.sin
 export const cos: N = t.cos
 export const atan: N = t.atan

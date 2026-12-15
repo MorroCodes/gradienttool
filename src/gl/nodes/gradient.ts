@@ -4,6 +4,7 @@ import { posFromUv, type Ctx } from '../context'
 import { blendColors, hexToLinear, hexToSrgb, linearToOklab, linearToSrgbNode, oklabToLinear, srgbToLinearNode } from '../color'
 import { Fn, atan, float, max, mix, smoothstep, uniform, uv, vec2, vec3, vec4, abs, length, type N } from '../tsl'
 import { effectAt, type FrameInfo, type Updater } from '../types'
+import { createLens, type LensModule } from './lens'
 import { createWarp2D, createWarp3D, type Warp2DModule, type Warp3DModule } from './warp'
 
 const rad = (d: number) => (d * Math.PI) / 180
@@ -50,22 +51,30 @@ export interface BasePassModule {
   update: Updater
 }
 
-type LeadingWarp = { kind: '2d'; module: Warp2DModule; index: number } | { kind: '3d'; module: Warp3DModule; index: number }
+type LeadingWarp =
+  | { kind: '2d'; module: Warp2DModule; index: number }
+  | { kind: '3d'; module: Warp3DModule; index: number }
+  | { kind: 'lens'; module: LensModule; index: number }
 
 /**
- * Renders the colour layers. `warps` are the warp effects at the start of the stack: they only
- * move coordinates, so they are evaluated inside the gradient instead of resampling an image,
+ * Renders the colour layers. `warps` are the coordinate effects (warps, lens) at the start of the stack:
+ * they only move coordinates, so they are evaluated inside the gradient instead of resampling an image,
  * which keeps them sharp. They sit at positions 0..n-1 of the enabled effects.
  */
-export function createBasePass(ctx: Ctx, s: Settings, warps: (Effect<'warp2d'> | Effect<'warp3d'>)[]): BasePassModule {
+export function createBasePass(ctx: Ctx, s: Settings, warps: (Effect<'warp2d'> | Effect<'warp3d'> | Effect<'lens'>)[]): BasePassModule {
   const layers = s.layers.filter((l) => l.visible)
   const accInLinear = s.blendSpace === 'linear'
   const bgColor = uniform(new Vector3())
   const bgAlpha = uniform(1)
 
-  const leading: LeadingWarp[] = warps.map((w, index) =>
-    w.kind === 'warp3d' ? { kind: '3d', module: createWarp3D(ctx), index } : { kind: '2d', module: createWarp2D(ctx, w.type), index },
-  )
+  const leading: LeadingWarp[] = warps.map((w, index): LeadingWarp => {
+    if (w.kind === 'warp3d') return { kind: '3d', module: createWarp3D(ctx), index }
+    if (w.kind === 'lens') return { kind: 'lens', module: createLens(ctx), index }
+    return { kind: '2d', module: createWarp2D(ctx, w.type), index }
+  })
+
+  // Where a lens with `repeat` off leaves the frame, the document background shows instead of the gradient.
+  const firstLens = leading.find((w) => w.kind === 'lens')
 
   const layerUniforms: LayerUniforms[] = layers.map(() => ({
     center: uniform(new Vector2()),
@@ -89,6 +98,7 @@ export function createBasePass(ctx: Ctx, s: Settings, warps: (Effect<'warp2d'> |
     let p: N = posFromUv(ctx, uv())
     let gain: N = float(1)
     let spec: N = float(0)
+    let cover: N = float(1)
     // A chain of warp passes samples the previous result, so the *last* warp moves the coordinate first.
     for (const w of [...leading].reverse()) {
       if (w.kind === '3d') {
@@ -96,6 +106,10 @@ export function createBasePass(ctx: Ctx, s: Settings, warps: (Effect<'warp2d'> |
         p = r.p
         spec = r.spec.mul(gain).add(spec)
         gain = r.gain.mul(gain)
+      } else if (w.kind === 'lens') {
+        const r = w.module.apply(p)
+        p = r.p
+        cover = cover.mul(r.cover)
       } else p = w.module.apply(p)
     }
 
@@ -113,7 +127,8 @@ export function createBasePass(ctx: Ctx, s: Settings, warps: (Effect<'warp2d'> |
 
     const linear = accInLinear ? acc.rgb : srgbToLinearNode(acc.rgb)
     const premult = linear.mul(acc.a)
-    return vec4(premult.mul(gain).add(vec3(spec).mul(acc.a)), acc.a)
+    const result = vec4(premult.mul(gain).add(vec3(spec).mul(acc.a)), acc.a)
+    return firstLens ? mix(firstLens.module.outside, result, cover) : result
   })()
 
   const update: Updater = (st: Settings, f: FrameInfo) => {
@@ -141,6 +156,7 @@ export function createBasePass(ctx: Ctx, s: Settings, warps: (Effect<'warp2d'> |
       const e = effectAt(w.index)(st)
       if (!e) continue
       if (w.kind === '3d') w.module.setParams(e as Effect<'warp3d'>)
+      else if (w.kind === 'lens') w.module.setParams(e as Effect<'lens'>, f.aspect, st.background)
       else w.module.setParams(e as Effect<'warp2d'>)
     }
   }

@@ -92,6 +92,22 @@ check('delete effect', !(await kinds()).includes('grain'))
 await page.keyboard.press('Control+z')
 check('undo brings a deleted effect back', (await kinds()).includes('grain'))
 
+// --- lens distortion
+await page.getByTestId('add-effect').click()
+await page.getByRole('menuitem', { name: 'Lens distortion' }).click()
+await page.waitForTimeout(300)
+check('lens distortion can be added', (await kinds()).at(-1) === 'lens' && (await settings()).effects.at(-1).amount === 0.5)
+const lensAmount = page.getByRole('slider', { name: 'Distortion' })
+check('lens panel shows its sliders', (await lensAmount.isVisible()) && (await page.getByRole('slider', { name: 'Zoom' }).isVisible()) && (await page.getByRole('slider', { name: 'Centre X' }).isVisible()))
+check('lens repeats the background by default', (await settings()).effects.at(-1).repeat === true)
+await page.getByRole('checkbox', { name: 'Repeat background' }).click()
+check('repeat background can be switched off for a globe', (await settings()).effects.at(-1).repeat === false)
+await lensAmount.focus()
+await page.keyboard.press('Home')
+check('lens distortion goes negative (pincushion)', (await settings()).effects.at(-1).amount === -1)
+await page.getByRole('button', { name: 'Delete Lens distortion' }).click()
+check('lens can be removed', !(await kinds()).includes('lens'))
+
 // --- right panel can be hidden
 await page.getByRole('button', { name: 'Toggle canvas and export panel' }).click()
 check('right panel hides', (await page.getByTestId('export-sidebar').count()) === 0)
@@ -126,6 +142,17 @@ s = await settings()
 const selected = await page.evaluate(() => window.__gt.store.getState().selectedLayerId)
 check('shape select changes layer', s.layers.find((l) => l.id === selected).shape === 'conic')
 check('conic shows sweep slider', await page.getByRole('slider', { name: 'Sweep' }).isVisible())
+
+// --- the handle toggle gives a clean view: colour handles AND the artboard's resize handles go away
+const resizeHandles = page.locator('[data-testid^="resize-"]')
+check('resize handles are shown by default', (await resizeHandles.count()) === 8)
+await page.getByRole('button', { name: 'Toggle canvas handles' }).click()
+check('toggling handles off hides the colour handles', (await page.getByTestId('color-handle').count()) === 0)
+check('toggling handles off hides the artboard resize handles', (await resizeHandles.count()) === 0)
+check('the toggle reports its state', (await page.getByRole('button', { name: 'Toggle canvas handles' }).getAttribute('aria-pressed')) === 'false')
+check('the artboard itself stays visible', await page.getByTestId('artboard').isVisible())
+await page.getByRole('button', { name: 'Toggle canvas handles' }).click()
+check('toggling handles back on restores both kinds', (await page.getByTestId('color-handle').count()) > 0 && (await resizeHandles.count()) === 8)
 
 // --- artboard resizing
 const w0 = (await settings()).width

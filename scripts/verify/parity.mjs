@@ -2,7 +2,7 @@
  * Render-level checks that need no human eye:
  *   1. WebGPU and WebGL2 produce (almost) identical pixels for a spread of effect stacks.
  *   2. Effect order and repeats actually change the picture.
- *   3. A warp at the top of the stack (folded into the gradient) matches the same warp run as a post-pass.
+ *   3. A warp or lens at the top of the stack (folded into the gradient) matches the same effect run as a post-pass.
  *
  *   node parity.mjs [--out DIR] [--sheet]
  * With --out, every render is written as a PNG; with --sheet a contact sheet per backend is built too.
@@ -47,6 +47,13 @@ const CASES = {
   'post-liquid': { effects: [['grain', { amount: 0 }], ['warp2d', { type: 'liquid' }]] },
   'fold-swirl': { effects: [['warp2d', { type: 'swirl', amount: 0.3, speed: 0 }]] },
   'post-swirl': { effects: [['grain', { amount: 0 }], ['warp2d', { type: 'swirl', amount: 0.3, speed: 0 }]] },
+  'lens-barrel': { effects: [['fluted', { count: 20, strength: 0.6, highlight: 0, frost: 0 }], ['lens', { amount: 0.8 }]] },
+  'lens-pincushion': { effects: [['fluted', { count: 20, strength: 0.6, highlight: 0, frost: 0 }], ['lens', { amount: -1, zoom: 1.2, cx: 0.3, cy: 0.6 }]] },
+  'lens-globe': { effects: [['fluted', { count: 20, strength: 0.6, highlight: 0, frost: 0 }], ['lens', { amount: 0.9, zoom: 0.7, repeat: false }]] },
+  'fold-globe': { effects: [['lens', { amount: 0.9, zoom: 0.7, repeat: false, cx: 0.4, cy: 0.55 }]] },
+  'post-globe': { effects: [['grain', { amount: 0 }], ['lens', { amount: 0.9, zoom: 0.7, repeat: false, cx: 0.4, cy: 0.55 }]] },
+  'fold-lens': { effects: [['lens', { amount: 0.8, cx: 0.35, cy: 0.6 }]] },
+  'post-lens': { effects: [['grain', { amount: 0 }], ['lens', { amount: 0.8, cx: 0.35, cy: 0.6 }]] },
 }
 
 async function renderAll(backend) {
@@ -126,11 +133,11 @@ check('effect order changes the result', orderDiff > 5, `diff ${orderDiff.toFixe
 const repeatDiff = await meanAbsDiff(g['one-glow'], g['two-glows'])
 check('a repeated effect stacks', repeatDiff > 5, `diff ${repeatDiff.toFixed(2)}`)
 
-// 3. Folding leading warps into the gradient must agree with running them as passes. 3D warp is
+// 3. Folding leading coordinate effects into the gradient must agree with running them as passes. 3D warp is
 // excluded: as a post-pass it can't see gradient beyond the frame, so it legitimately differs.
-for (const kind of ['liquid', 'swirl']) {
+for (const kind of ['liquid', 'swirl', 'lens', 'globe']) {
   const d = await meanAbsDiff(g[`fold-${kind}`], g[`post-${kind}`])
-  check(`leading ${kind} warp = post-pass warp`, d < 2, `diff ${d.toFixed(2)}`)
+  check(`leading ${kind} = post-pass ${kind}`, d < 2, `diff ${d.toFixed(2)}`)
 }
 
 check('no console errors (WebGPU)', gpu.errors.length === 0, gpu.errors.slice(0, 2).join(' | '))

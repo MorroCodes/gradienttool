@@ -162,9 +162,9 @@ export function Toolbar() {
         <Button
           variant={showHandles ? 'secondary' : 'ghost'}
           size="icon-sm"
-          aria-label="Toggle colour handles"
+          aria-label="Toggle canvas handles"
           aria-pressed={showHandles}
-          title="Show colour handles on the canvas"
+          title="Show or hide the handles on the canvas: colour handles and the corners for resizing"
           onClick={() => setShowHandles(!showHandles)}
         >
           <ScanEyeIcon />

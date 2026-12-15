@@ -2,9 +2,16 @@ import type { Effect, EffectType, Settings } from './types'
 
 export const enabledEffects = (s: Pick<Settings, 'effects'>): Effect[] => s.effects.filter((e) => e.enabled)
 
+/**
+ * Effects that only move coordinates. At the very top of the stack they are evaluated inside the
+ * gradient shader (exact, no resampling); anywhere else they resample the image made so far.
+ */
+export const COORDINATE_KINDS: readonly EffectType[] = ['warp2d', 'warp3d', 'lens']
+
 export const EFFECT_LABELS: Record<EffectType, string> = {
   warp2d: 'Warp 2D',
   warp3d: 'Warp 3D',
+  lens: 'Lens distortion',
   fluted: 'Fluted glass',
   glitch: 'Glitch',
   chromatic: 'Chromatic aberration',

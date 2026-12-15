@@ -11,11 +11,12 @@ import type { Effect, Settings } from '@/state/types'
 import { createCtx } from './context'
 import { texture } from './tsl'
 import { createChromaticPass, createFlutedPass, createGlitchPass } from './nodes/distort'
+import { createLensPass } from './nodes/lens'
 import { GlowChain, createGlowComposite, makeMaterial, makeTarget } from './nodes/glow'
 import { createBasePass } from './nodes/gradient'
 import { createDitherPass, createGrainPass, createHalftonePass, createOutputPass, createVignettePass } from './nodes/post'
 import { createWarp2DPass, createWarp3DPass } from './nodes/warp'
-import { enabledEffects } from '@/state/effects'
+import { COORDINATE_KINDS, enabledEffects } from '@/state/effects'
 import { effectAt, type FrameInfo, type PassModule, type Updater } from './types'
 
 export interface RenderOptions {
@@ -128,9 +129,9 @@ export class GradientEngine {
     const enabled = enabledEffects(s)
 
     let leading = 0
-    while (leading < enabled.length && (enabled[leading].kind === 'warp2d' || enabled[leading].kind === 'warp3d')) leading++
+    while (leading < enabled.length && COORDINATE_KINDS.includes(enabled[leading].kind)) leading++
 
-    const base = createBasePass(ctx, s, enabled.slice(0, leading) as (Effect<'warp2d'> | Effect<'warp3d'>)[])
+    const base = createBasePass(ctx, s, enabled.slice(0, leading) as (Effect<'warp2d'> | Effect<'warp3d'> | Effect<'lens'>)[])
     this.steps.push({ target: rt0, material: makeMaterial(base.node) })
     this.updaters.push(base.update)
 
@@ -148,6 +149,9 @@ export class GradientEngine {
           break
         case 'warp3d':
           pass = createWarp3DPass(ctx, input, effectAt<'warp3d'>(i))
+          break
+        case 'lens':
+          pass = createLensPass(ctx, input, effectAt<'lens'>(i))
           break
         case 'fluted':
           pass = createFlutedPass(ctx, e, input, effectAt<'fluted'>(i))
