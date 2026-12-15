@@ -1,5 +1,5 @@
-import { makeLayer } from './defaults'
-import type { BlendMode, ColorLayer, Settings, Shape } from './types'
+import { makeEffect, makeLayer } from './defaults'
+import type { BlendMode, ColorLayer, Effect, Settings, Shape } from './types'
 
 const hslToHex = (h: number, s: number, l: number): string => {
   const a = s * Math.min(l, 1 - l)
@@ -27,6 +27,13 @@ export const mulberry32 = (seed: number) => {
 
 const SHAPES_WEIGHTED: Shape[] = ['radial', 'radial', 'radial', 'radial', 'diamond', 'linear', 'reflected', 'conic']
 const BLENDS_WEIGHTED: BlendMode[] = ['normal', 'normal', 'normal', 'screen', 'screen', 'overlay', 'soft-light', 'add']
+
+/** Gives the first 2D warp new strength and scale, or adds one when the stack has none. */
+function randomizeWarp(effects: Effect[], amount: number, scale: number): Effect[] {
+  const idx = effects.findIndex((e) => e.kind === 'warp2d')
+  if (idx < 0) return [makeEffect('warp2d', { amount, scale }), ...effects]
+  return effects.map((e, i) => (i === idx ? { ...e, enabled: true, amount, scale } : e) as Effect)
+}
 
 /** New palette and composition; effects and canvas size are left alone. */
 export function randomizeComposition(current: Settings, seed: number): Partial<Settings> {
@@ -65,6 +72,6 @@ export function randomizeComposition(current: Settings, seed: number): Partial<S
     layers,
     background: { hex: hslToHex(bgHue, 0.55, 0.07 + rand() * 0.05), transparent: current.background.transparent },
     seed: Math.floor(rand() * 100),
-    warp2d: { ...current.warp2d, enabled: true, amount: 0.08 + rand() * 0.14, scale: 0.8 + rand() * 1.6 },
+    effects: randomizeWarp(current.effects, 0.08 + rand() * 0.14, 0.8 + rand() * 1.6),
   }
 }

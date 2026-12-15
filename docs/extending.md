@@ -1,0 +1,60 @@
+# Extending the tool
+
+Checklists for the common changes. TypeScript does a lot of the policing: most of the `switch` statements below are exhaustive, so a missing case shows up as a compile error. Run `npm run typecheck` and `npm test` as you go, then `scripts/verify` (see `docs/testing.md`) for anything that touches rendering or UI.
+
+## Add an effect kind
+
+Example: a "pixelate" effect.
+
+1. **Model**: `src/state/types.ts`. Define the params interface (put `enabled: boolean` first; enums as `as const` arrays like the existing ones), add the name to `EFFECT_TYPES` and `EffectParams`.
+2. **Defaults**: `src/state/defaults.ts`, `EFFECT_DEFAULTS[kind]` (with `enabled: true`: it's what "Add effect" creates).
+3. **Validation**: `src/state/normalize.ts`, add enum fields to `EFFECT_ENUMS`. Numbers, booleans and `#rrggbb` strings are validated generically from the defaults, so give every colour a hex default.
+4. **Name**: `src/state/effects.ts`, `EFFECT_LABELS`.
+5. **Shader pass**: a `createXPass(ctx, effect, src, get[, salt])` in `src/gl/nodes/` returning `{ node, update }` (`PassModule`).
+   - `src` is a `TextureNode` of the previous result: **linear, premultiplied** RGBA. Return the same. If you think in display terms, use `toDisplay`/`fromDisplay` from `nodes/post.ts`.
+   - Work in shader position `P` (`posFromUv`) or use `ctx.unit` for "reference pixels"; never raw pixel constants (invariant 2).
+   - Create uniforms once; set them in `update(settings, frame)` from `get(settings)` (the getter is `effectAt(i)`; don't close over the build-time effect there). Only options that change the *code* (an enum, a boolean branch) may come from the build-time `effect`.
+   - Any randomness: `hash2(x, y, ctx.seed.add(salt * 977))`, with `salt` = stack position so duplicates differ.
+6. **Engine**: `src/gl/engine.ts`, add a `case` in `build()` and, if you read compile-time options, a `case` in `effectKey()`. Forgetting `effectKey` means toggling that option won't rebuild the shader (it will look broken, not crash).
+7. **UI**: add a panel in `src/ui/EffectPanels.tsx` (`NumField`, `BoolField`, `HexField`, `EnumField`, bound to `effect`), option lists in `src/ui/options.ts`, and a `case` in `EffectBody` in `src/ui/EffectsPanel.tsx`.
+8. **SVG**: `src/export/svg.ts`. Either implement a native approximation (a new `case` in the effect loop that wraps `art`) or do nothing: unsupported kinds are reported in `dropped` automatically.
+9. **Tests**: `normalize.test.ts` (enum fallback), `engine.test.ts` if there are compile-time options (`topologyKey` changes), `svg.test.ts` (dropped list or the new filter). Add a case to `CASES` in `scripts/verify/parity.mjs` so both backends are compared.
+10. **Docs**: README effect list; `docs/architecture.md` if it introduces a new concept.
+
+If the effect only moves coordinates (a warp), also decide whether it can be folded into the gradient (see `createBasePass`); if so remember the **reverse-order** rule.
+
+## Add a layer shape
+
+1. `SHAPES` in `state/types.ts`.
+2. `layerAlpha()` in `src/gl/nodes/gradient.ts`: add the distance function `t` (0 centre → 1 edge); feather is applied for you.
+3. UI: `SHAPE_OPTIONS` in `ui/options.ts`; which sliders show for the shape in `ui/ColorsPanel.tsx`; the extent outline in `ui/ColorHandles.tsx`.
+4. SVG: a `xLayer()` in `export/svg.ts` and the dispatch in `buildSvg`. If it has no SVG primitive, approximate (see diamond/conic) and say so.
+5. `SHAPES_WEIGHTED` in `state/randomize.ts` if "Randomise" should be able to pick it. `normalize.ts` picks up `SHAPES` automatically. Extend `svg.test.ts`.
+
+## Add a blend mode
+
+`BLEND_MODES` (`state/types.ts`) → `blendColors()` in `gl/color.ts` (W3C formulas, inputs in [0,1]) → `BLEND_OPTIONS` (`ui/options.ts`) → `CSS_BLEND` in `export/svg.ts` (typed as a `Record`, so the compiler reminds you).
+
+## Add or change a size preset
+
+`src/ui/sizePresets.ts`: add `p(id, label, width, height, icon)` to a group (or a new group). Ids must be unique and sizes must be renderable (`sizePresets.test.ts` enforces both). Brand icons come from `react-icons/fa6`; lucide has no brand icons (and simple-icons dropped LinkedIn). The platform sizes there are recommended upload sizes recalled from memory: verify against the platform if accuracy matters.
+
+## Add an export format
+
+`EXPORT_FORMATS` (`state/types.ts`) → `MIME` and `encodeImage` in `export/encode.ts` → branch in `runExport` (`export/exportImage.ts`) → labels in `ui/ExportPanel.tsx` → an export check in `scripts/verify/e2e.mjs`.
+
+## Change the document schema
+
+Anything that changes the shape of `Settings` must stay loadable from old saves and share links:
+
+1. Bump `version` in `Settings` and `createDefaultSettings`.
+2. Teach `normalizeSettings` to read the previous shape (see `migrateLegacyEffects` for the pattern) and cover it in `normalize.test.ts`.
+3. Keep the localStorage key names (`gradienttool:doc:v1`, `gradienttool:prefs:v1`): the schema version lives inside the document.
+
+## Add a store action
+
+Mutations of `Settings` go through `commit(next, key)`. The `key` groups rapid changes into one undo step (same key within 700 ms), so make it specific to the thing being edited (`fx:<id>:<fields>`), and unique for discrete actions (`add…:<id>`, `move…:<id>:<timestamp>`). UI-only state should use plain `set` so it stays out of history.
+
+## Add a shadcn component
+
+`npx shadcn@latest add <name>`. The style is Base UI based; API differs from Radix-flavoured examples you may remember (`onValueChange` payloads, `render` prop instead of `asChild`, arrays for slider/toggle-group values). Re-adding an existing component overwrites our hand edits; see `AGENTS.md` for the list.

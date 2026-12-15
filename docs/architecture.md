@@ -1,0 +1,102 @@
+# Architecture
+
+How the pieces fit and, more importantly, why. Companion to `AGENTS.md` (invariants) and `docs/extending.md` (checklists).
+
+## 1. Data model (`src/state/types.ts`)
+
+Everything the user can change that belongs to the *document* is one plain, serialisable `Settings` object:
+
+```ts
+Settings { version: 2, width, height, background {hex, transparent}, blendSpace, seed,
+           layers: ColorLayer[],      // bottom to top
+           effects: Effect[] }        // applied first to last
+```
+
+- **`ColorLayer`**: a free-floating gradient blob: `hex`, `x`/`y` (0..1 of the artboard, top-left origin), `size` (fraction of artboard *height*), `feather`, `opacity`, `blend`, `shape` (`radial | linear | conic | reflected | diamond`) and shape parameters (`aspect`, `angle`, `sweep`). Every shape is a distance function `t` (0 at the centre, 1 at the edge); alpha is `1 - smoothstep(1 - feather, 1, t)`, so feather behaves the same everywhere. Conic is symmetric about its direction so a full sweep has no seam.
+- **`Effect<K>`**: `{ id, kind: K } & EffectParams[K]`, a discriminated union over the ten effect kinds. Each carries its own `enabled`. The list may contain any kind any number of times; order is meaningful.
+- UI-only state (selected layer, which effect cards are open, panel visibility, benchmark status) and preferences (preview quality, export options) live in the store but **not** in `Settings`, so they are not undoable, not exported and not shared.
+
+`state/defaults.ts` holds `EFFECT_DEFAULTS` (what a freshly added effect starts with), `makeEffect/makeLayer`, the default document (Sunset Glow) and the presets.
+
+## 2. Rendering pipeline (`src/gl`)
+
+`GradientEngine` (`engine.ts`) turns `Settings` into a chain of full-screen passes drawn with three's `QuadMesh` and TSL `NodeMaterial`s:
+
+```
+base pass ─► effect pass 1 ─► effect pass 2 ─► … ─► output pass ─► canvas / export target
+ (rt0)         (rt1)            (rt0)                 (sRGB encode)
+```
+
+- **Base pass** (`nodes/gradient.ts`): evaluates all visible layers per pixel with W3C blend functions, compositing with straight colour + alpha (`Cs' = mix(Cs, B(Cb, Cs), αb)`, `αo = αs + αb(1-αs)`). Colour is blended in sRGB-encoded values (CSS-like) or linear light; for OKLab only the final alpha mix happens in OKLab. Output is linear premultiplied RGBA.
+- **One pass per enabled effect**, ping-ponging between two half-float render targets (`rt0`, `rt1`, mirrored-repeat so warps and refraction don't smear border pixels). Modules: `nodes/warp.ts` (post-pass warps), `nodes/distort.ts` (fluted glass, glitch, chromatic aberration), `nodes/glow.ts` (blur pyramid + composite), `nodes/post.ts` (vignette, halftone, dither, grain, output).
+- **Leading warps are folded into the base pass.** The run of warp 2D/3D effects at the start of the stack changes only *coordinates*, so it is evaluated inside the gradient shader: perfectly sharp, no extra passes. They are applied in reverse order (see `AGENTS.md` invariant 4). A warp after any other effect is a normal pass that resamples the image so far.
+- **Glow** (`GlowChain`): bright-pass + progressive 2x box downsample to a fixed ~320px buffer, then a 5-level blurred pyramid; the composite pass adds the weighted levels back. Because the pyramid is always ~320px wide, glow size is a fixed fraction of the image at any resolution. Pass counts depend on the output size, but sizes are uniforms, so resizing never recompiles; materials are rebuilt only if the number of downsample steps changes.
+- **Output pass**: converts to straight sRGB, optionally premultiplies (canvas) and writes to the canvas or an export target.
+
+### Rebuild vs update
+
+`setSettings()` compares `topologyKey(settings)` to the last one. Equal ⇒ nothing to rebuild. Each render calls every module's `update(settings, frame)` to push current values into uniforms. See invariants 1 and 3 in `AGENTS.md`.
+
+### Coordinates and units
+
+| Space | Definition |
+|---|---|
+| `uv()` in a pass | 0..1, origin **top-left**, v down (QuadMesh convention). |
+| shader position `P` (`posFromUv`) | aspect-corrected, **y up**, x ∈ [-aspect/2, aspect/2], y ∈ [-0.5, 0.5]. Warps, blobs, fluted glass, chromatic aberration all work here. |
+| `ctx.unit` | render height / 1000: converts "px at 1000px tall" (halftone/dither/grain sizes) to real pixels. |
+| `Settings` positions | 0..1 of the artboard, (0,0) top-left. Converted to `P` in each module's `update`. |
+
+### Colour pipeline
+
+Stack = linear premultiplied half-float. Halftone/dither/grain read it as straight sRGB (`toDisplay`) and write back (`fromDisplay`). Only the output pass encodes for display, and the renderer's own output transform is disabled (`configureRenderer`). Transparent backgrounds work because alpha is carried through every pass; glow adds to alpha, vignette in `normal` mode paints opaque.
+
+### Backends
+
+TSL compiles to WGSL (WebGPU) or GLSL (WebGL2) from the same graph. Both backends were compared pixel for pixel across 25 stacks (`scripts/verify/parity.mjs`); remaining differences are ≤ 1/255. `Scene.tsx` creates the renderer with R3F's async `gl` factory (`WebGPURenderer.init()`); three falls back to WebGL2 by itself when WebGPU is unavailable, or when `?backend=webgl` forces it. R3F runs `frameloop="demand"`; `EngineDriver` renders in a priority-1 `useFrame` (which stops R3F rendering its own empty scene) and invalidates on store changes.
+
+## 3. Preview resolution (`gl/quality.ts`, `gl/benchmark.ts`, `hooks/useAdaptiveInteraction.ts`)
+
+- The canvas gets a pixel ratio from `previewPixelRatio(tier, cssW, cssH, dpr, interactionScale)`: the tier's scale (low 0.5x CSS px; medium 1x; high min(dpr, 2); extreme max(dpr, 2)) capped by a pixel budget (0.8 / 2.2 / 5 / 12 MP). Export ignores all of this.
+- **Auto** (`quality: 'auto'`): on first run `runBenchmark` renders `benchmarkSettings()` (a deliberately heavy stack) offscreen at each tier's resolution, forcing GPU completion with a 1-px readback, and keeps the highest tier whose median frame time fits its budget (24 / 16 / 16 / 8 ms). Cheap hints cap the search first (`startingCeiling`: software rasteriser ⇒ low, WebGL on ≤4 cores ⇒ high, ≤2 GB ⇒ medium). The result is cached in prefs under a device key; choosing "Auto" again re-runs it. The preview is held still while it runs. **These budgets are untuned guesses**; see "Status" in `AGENTS.md`.
+- **Interaction scaling**: while `interacting` (slider, handle or artboard drag), if the median frame gap over 10 frames exceeds 34 ms the pixel ratio is multiplied by 0.6 until the interaction ends.
+
+## 4. State (`state/store.ts`, `normalize.ts`)
+
+- One zustand store. `commit()` pushes the previous `Settings` onto `past` unless the same *key* (e.g. `fx:<id>:intensity`) changed within 700 ms, so a slider drag is one undo step; history holds 100 entries.
+- Persistence: document autosaves to `localStorage['gradienttool:doc:v1']` (300 ms debounce), prefs to `…prefs:v1`. Share links are `#s=<base64url(JSON)>`; on load the hash is imported, persisted, and removed so later edits survive a reload.
+- `normalizeSettings(raw)` is the single gate for untrusted data and also migrates the pre-stack format (one fixed slot per effect: keep the enabled ones, in the old pipeline order, with their parameters).
+- `selectQuality(state)` resolves `'auto'` to the benchmarked tier.
+
+## 5. UI structure (`src/ui`)
+
+Layout (`App.tsx`): left `Sidebar` (Colors accordion, then the Effects stack), centre `Workspace` (toolbar + artboard), right `RightSidebar` (Canvas settings above Export; hidden by a toolbar toggle).
+
+- **`bound.tsx`**: `NumField/BoolField/HexField/EnumField` bind a form control to one field of one effect *instance* (`effect.id`), so every copy of an effect edits itself. They read the value from the `effect` prop and write through `patchEffect`. `EffectPanels.tsx` has one small panel per kind; `EffectsPanel.tsx` picks the panel with a `switch` on `effect.kind`.
+- **Effect stack**: cards reorder by HTML5 drag-and-drop (custom MIME type so layer drags are ignored; drop side = upper/lower half; `dropIndex` in `state/effects.ts` computes the target) and by ArrowUp/Down on the grip. Names come from `effectNames` ("Glow 1", "Glow 2" when repeated).
+- **`Workspace.tsx`**: the artboard is displayed at `zoom ?? fit`. Dragging an edge/corner freezes the zoom (so the artboard doesn't rescale under the cursor), computes the new size in document pixels (Shift keeps aspect, Alt resizes from the centre, soft snap to multiples of 8), and compensates the pan so the opposite edge stays put; on release a "fit" view is restored. Wheel pans, Ctrl/pinch zooms around the cursor (non-passive listener).
+- **`ColorHandles.tsx`**: draggable handles over the artboard plus a dashed outline of the selected layer's extent.
+- **`sizePresets.ts` + `SizePresetSelect.tsx`**: grouped presets with icons (`react-icons/fa6` for brands, lucide for generic). Several presets share dimensions, so the select remembers which one was picked (`matchPreset`).
+
+## 6. Export (`src/export`)
+
+- `exportImage.ts: runExport()` reads prefs, clamps size (`size.ts`: ≤ min(8192, GPU max texture), ≤ 36 MP), then for raster formats dynamically imports `raster.ts`, calls `renderPixels` (offscreen `UnsignedByte` target at full size, straight alpha, readback, WebGL row flip) and `encode.ts` (canvas `toBlob`; JPEG flattens transparency onto the background colour; fails loudly if the browser can't encode the format).
+- **SVG** (`svg.ts: buildSvg`): "native" mode approximates the document: radial/linear/reflected layers become gradients with CSS `mix-blend-mode`; diamond = stacked polygons + blur; conic = 180 abutting wedges + blur. Effects are applied in stack order, each wrapping the art below it: 2D warp (non-swirl) → `feTurbulence` + `feDisplacementMap`, glow → threshold + blur + blend filter, vignette → radial-gradient overlay, grain → noise overlay. Anything else is reported in `dropped`. "Embedded" mode wraps a full-resolution PNG.
+
+## 7. Decisions worth remembering
+
+| Decision | Why | Rejected |
+|---|---|---|
+| TSL graphs, not hand-written WGSL | one source for WebGPU + WebGL2 | raw WGSL |
+| One pass per effect | arbitrary order and repeats fall out for free | the earlier fused "final" pass (faster, but a fixed order) |
+| Fold leading warps into the gradient | exactness and speed for the common case | always resampling (blurs, costs a pass) |
+| Own glow pyramid at a fixed size | resolution-independent look | three's `BloomNode` (tied to drawing-buffer size), mip-chain sampling (needs mip generation on render targets) |
+| `kind` discriminant | `type` clashes with warp 2D's parameter | `type` |
+| Effects bound by position, not id | reorder without rebuild | id binding |
+| Sizes relative to artboard height | preview == export, resizing reframes instead of stretching | pixel units |
+| Seeded integer hashing (PCG via TSL `hash`) | identical results on both backends, reproducible | `sin`-based hash |
+| Settings normalisation on every entry point | share links / JSON / localStorage are untrusted and old | trusting parsed JSON |
+| Verification harness outside the app's dependencies | Playwright + sharp are heavy and environment-specific | adding them to the app |
+
+## 8. Animation readiness (not built)
+
+`ctx.time` is the only source of motion and `engine.render({ time })` is pure, so playback = a loop that sets `time` (R3F `frameloop="always"`), and video export = looping `time` through the offscreen path into a WebCodecs encoder. Parameters are plain numbers/colours in `Settings`, so keyframe tracks can be layered on later (`param(t)`), added as an optional field. No timeline UI exists yet.

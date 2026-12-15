@@ -7,7 +7,8 @@ import { randomizeComposition } from '@/state/randomize'
 import { useStore } from '@/state/store'
 import { MAX_SIZE, MIN_SIZE } from '@/state/types'
 import { CheckboxField, ColorField, FieldGroup, SelectField, SliderField } from './bound'
-import { BLEND_SPACE_OPTIONS, SIZE_PRESETS } from './options'
+import { BLEND_SPACE_OPTIONS } from './options'
+import { SizePresetSelect } from './SizePresetSelect'
 
 function DimensionInput({ label, value, onCommit }: { label: string; value: number; onCommit: (v: number) => void }) {
   // null means "show the committed value"; a string is an in-progress edit.
@@ -36,8 +37,6 @@ function DimensionInput({ label, value, onCommit }: { label: string; value: numb
   )
 }
 
-const CUSTOM = 'custom'
-
 export function CanvasPanel() {
   const width = useStore((s) => s.settings.width)
   const height = useStore((s) => s.settings.height)
@@ -53,20 +52,10 @@ export function CanvasPanel() {
     const c = clampSize(w, h)
     setSize(c.width, c.height)
   }
-  const presetValue = SIZE_PRESETS.find((p) => p.width === width && p.height === height)?.label ?? CUSTOM
-  const presetOptions = [...SIZE_PRESETS.map((p) => ({ value: p.label, label: p.label })), { value: CUSTOM, label: 'Custom' }]
 
   return (
     <FieldGroup>
-      <SelectField
-        label="Preset"
-        value={presetValue}
-        options={presetOptions}
-        onChange={(v) => {
-          const p = SIZE_PRESETS.find((x) => x.label === v)
-          if (p) apply(p.width, p.height)
-        }}
-      />
+      <SizePresetSelect width={width} height={height} onSelect={(p) => apply(p.width, p.height)} />
       <div className="flex items-center gap-1.5">
         <DimensionInput label="W" value={width} onCommit={(w) => apply(w, locked ? Math.round((w * height) / width) : height)} />
         <Button variant="ghost" size="icon-xs" aria-label="Swap width and height" onClick={() => apply(height, width)}>

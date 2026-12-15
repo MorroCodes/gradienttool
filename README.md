@@ -4,8 +4,9 @@ A browser tool for building glowing gradients. Live preview runs on **WebGPU** t
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # Vite prints the URL (usually http://localhost:5173)
 npm run build      # type-check + production build
+npm run typecheck  # types only, fast
 npm test           # unit tests (vitest)
 npm run lint
 ```
@@ -26,33 +27,39 @@ Append `?backend=webgl` to the URL to force the WebGL2 backend.
 
 Blend modes match CSS `mix-blend-mode` (multiply, screen, overlay, dodge, burn, soft/hard light, difference, exclusion) plus *Add*. Layers can be blended in OKLab (default), sRGB or linear light, and the background can be transparent.
 
-**Effects** (each has an enable checkbox; applied in this order):
-warp 2D (liquid / noise / waves / swirl) → warp 3D (tilt, perspective, displaced surface with lighting) → fluted glass → glitch → chromatic aberration → glow → vignette → halftone (mono / colour dots / CMYK) → dithering (Bayer 2/4/8, blue noise, white noise) → grain.
+**Effects** – a stack you control. Add as many as you like, use the same effect several times, drag them (or use the arrow keys on the grip) to change the order, and switch each one on or off with its checkbox. Effects are applied from top to bottom, so order changes the result: *Fluted glass → Warp 2D (swirl)* twists the flutes themselves, while *Warp 2D → Fluted glass* leaves them straight over a swirled gradient.
 
-**Canvas** – drag any edge or corner of the artboard to resize it (`Shift` keeps the aspect ratio, `Alt` resizes from the centre), or type a size / pick a preset. Scroll to pan, `Ctrl`/pinch to zoom.
+Available: warp 2D (liquid / noise / waves / swirl), warp 3D (tilt, perspective, displaced surface with lighting), fluted glass, glitch, chromatic aberration, glow, vignette, halftone (mono / colour dots / CMYK), dithering (Bayer 2/4/8, blue noise, white noise) and grain.
+
+Warps at the very top of the stack move the gradient's own coordinates, so they stay perfectly sharp. A warp placed after another effect resamples the image produced so far (edges mirror), which is what lets it distort things like glass.
+
+**Canvas** – the Canvas panel sits at the top right, above Export. Drag any edge or corner of the artboard to resize it (`Shift` keeps the aspect ratio, `Alt` resizes from the centre), type a size, or pick a preset: LinkedIn, Instagram (story, post formats, profile), Facebook, X, YouTube, Pinterest, phone wallpapers (iPhone and Android), desktop wallpapers and general ratios, each with an icon. Scroll to pan, `Ctrl`/pinch to zoom. Background colour and transparency, colour blending space and the noise seed are in the same panel.
 
 **Preview quality** – *Low / Medium / High / Extreme*, or *Auto*. On first visit Auto runs a short GPU benchmark of a demanding effect stack and picks the highest tier that holds its frame budget; the result is cached per device. While you drag something, the render scale drops temporarily if frames get slow. Export is always full resolution, whatever the preview quality.
 
-**Export** – PNG, JPEG, WebP at 1–4× (capped by the GPU texture limit and a 36 MP budget), with transparency for PNG/WebP. SVG comes in two flavours:
+**Export** – in the panel on the right (hide it from the toolbar): PNG, JPEG, WebP at 1–4× (capped by the GPU texture limit and a 36 MP budget), with transparency for PNG/WebP. SVG comes in two flavours:
 
 - *Vector approximation* uses native gradients, blend modes and filters. Colours, feather, opacity, blend modes, 2D warp, glow, vignette and grain carry over and look close to the render. 3D warp, fluted glass, glitch, chromatic aberration, halftone and dithering are shader-only and are left out (the export panel lists which ones).
 - *Embedded image* wraps a full-resolution PNG in an SVG.
 
-**Also** – undo/redo (`Ctrl+Z`, `Ctrl+Shift+Z`), presets, randomise, save/load settings as JSON, shareable links, autosave.
+**Also** – settings saved by earlier versions are migrated automatically; undo/redo (`Ctrl+Z`, `Ctrl+Shift+Z`), presets, randomise, save/load settings as JSON, shareable links, autosave.
 
-## Architecture
+## Architecture and contributing
+
+Start with [`AGENTS.md`](AGENTS.md) (map, invariants, conventions, known gaps). Details: [`docs/architecture.md`](docs/architecture.md), [`docs/extending.md`](docs/extending.md) (checklists for adding effects, shapes, presets…), [`docs/testing.md`](docs/testing.md) (unit tests and the browser verification harness in `scripts/verify/`).
 
 ```
 src/
   state/    zustand store (settings, history, prefs), defaults/presets, normalisation of untrusted input
   gl/       engine, TSL shader modules, preview quality tiers, device benchmark
-    engine.ts        builds the pass graph from settings, renders to the canvas or an offscreen target
-    nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, final (vignette, halftone, dither, grain)
+    engine.ts        builds one pass per enabled effect from the stack, renders to the canvas or an offscreen target
+    nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, post (vignette, halftone, dither, grain, output)
   export/   raster encoding, SVG generation, export sizing
-  ui/       sidebar panels, artboard (resize, zoom/pan, colour handles), toolbar
+  ui/       sidebars (colours, effect stack, canvas + export), artboard (resize, zoom/pan, colour handles), toolbar
+scripts/verify/   Playwright harness: UI end-to-end and WebGPU/WebGL2 render parity
 ```
 
-Shaders are written in TSL, so the same graph runs on WebGPU and WebGL2; the two backends were compared pixel by pixel and match. Slider values are uniforms: only structural changes (adding a layer, changing a shape or blend mode, toggling an effect) rebuild the shader graph, so dragging never recompiles.
+Shaders are written in TSL, so the same graph runs on WebGPU and WebGL2; the two backends were compared pixel by pixel and match. Slider values are uniforms: only structural changes (adding a layer, changing a shape or blend mode, adding, removing, enabling or reordering effects of different kinds) rebuild the shader graph, so dragging never recompiles. Swapping two effects of the same kind just swaps their parameters.
 
 Everything that depends on resolution is expressed relative to the artboard height (blob sizes, warp scale, halftone/dither cells, glow radius, grain), so the preview and a 4× export look the same.
 

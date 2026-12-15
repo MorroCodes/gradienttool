@@ -2,26 +2,12 @@ import { SparklesIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Accordion } from '@/components/ui/accordion'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { CanvasPanel } from './CanvasPanel'
 import { ColorsPanel } from './ColorsPanel'
-import {
-  ChromaticPanel,
-  DitherPanel,
-  FlutedPanel,
-  GlitchPanel,
-  GlowPanel,
-  GrainPanel,
-  HalftonePanel,
-  VignettePanel,
-  Warp2DPanel,
-  Warp3DPanel,
-} from './EffectPanels'
-import { ExportPanel } from './ExportPanel'
+import { EffectsPanel } from './EffectsPanel'
 import { Section } from './Section'
 
 export function Sidebar() {
   const [open, setOpen] = useState<string[]>(['colors'])
-  const reveal = (id: string) => setOpen((o) => (o.includes(id) ? o : [...o, id]))
 
   return (
     <aside className="flex h-full w-[340px] shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground" data-testid="sidebar">
@@ -40,45 +26,9 @@ export function Sidebar() {
           <Section id="colors" title="Colors">
             <ColorsPanel />
           </Section>
-          <Section id="canvas" title="Canvas">
-            <CanvasPanel />
-          </Section>
-          <Section id="warp2d" title="Warp 2D" effect="warp2d" onEnable={() => reveal('warp2d')}>
-            <Warp2DPanel />
-          </Section>
-          <Section id="warp3d" title="Warp 3D" effect="warp3d" onEnable={() => reveal('warp3d')}>
-            <Warp3DPanel />
-          </Section>
-          <Section id="fluted" title="Fluted glass" effect="fluted" onEnable={() => reveal('fluted')}>
-            <FlutedPanel />
-          </Section>
-          <Section id="glitch" title="Glitch" effect="glitch" onEnable={() => reveal('glitch')}>
-            <GlitchPanel />
-          </Section>
-          <Section id="chromatic" title="Chromatic aberration" effect="chromatic" onEnable={() => reveal('chromatic')}>
-            <ChromaticPanel />
-          </Section>
-          <Section id="glow" title="Glow" effect="glow" onEnable={() => reveal('glow')}>
-            <GlowPanel />
-          </Section>
-          <Section id="vignette" title="Vignette" effect="vignette" onEnable={() => reveal('vignette')}>
-            <VignettePanel />
-          </Section>
-          <Section id="halftone" title="Halftone" effect="halftone" onEnable={() => reveal('halftone')}>
-            <HalftonePanel />
-          </Section>
-          <Section id="dither" title="Dithering" effect="dither" onEnable={() => reveal('dither')}>
-            <DitherPanel />
-          </Section>
-          <Section id="grain" title="Grain" effect="grain" onEnable={() => reveal('grain')}>
-            <GrainPanel />
-          </Section>
+          <EffectsPanel />
         </Accordion>
       </ScrollArea>
-
-      <footer className="border-t bg-sidebar p-4">
-        <ExportPanel />
-      </footer>
     </aside>
   )
 }

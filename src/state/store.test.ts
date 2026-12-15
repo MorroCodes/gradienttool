@@ -2,48 +2,105 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDefaultSettings } from './defaults'
 import { encodeShare, useStore } from './store'
 import { normalizeSettings } from './normalize'
+import type { Effect } from './types'
 
-const reset = () => useStore.setState({ settings: createDefaultSettings(), past: [], future: [], lastKey: '', lastAt: 0, selectedLayerId: 'blue' })
+const reset = () => useStore.setState({ settings: createDefaultSettings(), past: [], future: [], lastKey: '', lastAt: 0, selectedLayerId: 'blue', expandedEffects: {} })
+
+const glowOf = (s: ReturnType<typeof useStore.getState>['settings']) => s.effects.find((e) => e.id === 'fx-glow') as Effect<'glow'>
 
 describe('history', () => {
   beforeEach(reset)
 
   it('coalesces rapid changes to the same field into one undo step', () => {
-    const { patchSection, undo } = useStore.getState()
-    patchSection('glow', { intensity: 0.1 })
-    patchSection('glow', { intensity: 0.2 })
-    patchSection('glow', { intensity: 0.3 })
+    const { patchEffect, undo } = useStore.getState()
+    patchEffect('fx-glow', { intensity: 0.1 })
+    patchEffect('fx-glow', { intensity: 0.2 })
+    patchEffect('fx-glow', { intensity: 0.3 })
     expect(useStore.getState().past).toHaveLength(1)
     undo()
-    expect(useStore.getState().settings.glow.intensity).toBe(createDefaultSettings().glow.intensity)
+    expect(glowOf(useStore.getState().settings).intensity).toBe(glowOf(createDefaultSettings()).intensity)
   })
 
   it('keeps separate steps for different fields', () => {
-    const { patchSection } = useStore.getState()
-    patchSection('glow', { intensity: 0.1 })
-    patchSection('glow', { radius: 0.2 })
+    const { patchEffect } = useStore.getState()
+    patchEffect('fx-glow', { intensity: 0.1 })
+    patchEffect('fx-glow', { radius: 0.2 })
     expect(useStore.getState().past).toHaveLength(2)
   })
 
   it('splits steps for the same field when enough time has passed', () => {
     vi.useFakeTimers()
-    const { patchSection } = useStore.getState()
-    patchSection('glow', { intensity: 0.1 })
+    const { patchEffect } = useStore.getState()
+    patchEffect('fx-glow', { intensity: 0.1 })
     vi.advanceTimersByTime(2000)
-    patchSection('glow', { intensity: 0.2 })
+    patchEffect('fx-glow', { intensity: 0.2 })
     vi.useRealTimers()
     expect(useStore.getState().past).toHaveLength(2)
   })
 
   it('redo restores and a new change clears the redo stack', () => {
-    const { patchSection, patchRoot, undo, redo } = useStore.getState()
-    patchSection('glow', { intensity: 0.9 })
+    const { patchEffect, patchRoot, undo, redo } = useStore.getState()
+    patchEffect('fx-glow', { intensity: 0.9 })
     undo()
     redo()
-    expect(useStore.getState().settings.glow.intensity).toBe(0.9)
+    expect(glowOf(useStore.getState().settings).intensity).toBe(0.9)
     undo()
     patchRoot({ seed: 3 })
     expect(useStore.getState().future).toHaveLength(0)
+  })
+})
+
+describe('effect stack', () => {
+  beforeEach(reset)
+  const kinds = () => useStore.getState().settings.effects.map((e) => e.kind)
+
+  it('adds effects at the end, or at a position, and opens the new card', () => {
+    const { addEffect } = useStore.getState()
+    const id = addEffect('fluted')
+    expect(kinds()).toEqual(['warp2d', 'glow', 'grain', 'fluted'])
+    expect(useStore.getState().expandedEffects[id]).toBe(true)
+    addEffect('glitch', 0)
+    expect(kinds()[0]).toBe('glitch')
+  })
+
+  it('allows the same effect more than once, each with its own parameters', () => {
+    const { addEffect, patchEffect } = useStore.getState()
+    const a = addEffect('glow')
+    patchEffect(a, { intensity: 2.5 })
+    const glows = useStore.getState().settings.effects.filter((e) => e.kind === 'glow') as Effect<'glow'>[]
+    expect(glows).toHaveLength(2)
+    expect(glows.map((g) => g.intensity)).toEqual([glowOf(createDefaultSettings()).intensity, 2.5])
+    expect(new Set(glows.map((g) => g.id)).size).toBe(2)
+  })
+
+  it('duplicates an effect right after the original with a fresh id', () => {
+    const { duplicateEffect } = useStore.getState()
+    duplicateEffect('fx-warp')
+    const { effects } = useStore.getState().settings
+    expect(effects.map((e) => e.kind)).toEqual(['warp2d', 'warp2d', 'glow', 'grain'])
+    expect(effects[1].id).not.toBe('fx-warp')
+  })
+
+  it('reorders effects', () => {
+    const { moveEffect } = useStore.getState()
+    moveEffect('fx-grain', 0)
+    expect(kinds()).toEqual(['grain', 'warp2d', 'glow'])
+    moveEffect('fx-grain', 99)
+    expect(kinds()).toEqual(['warp2d', 'glow', 'grain'])
+  })
+
+  it('removes effects and undoes the removal', () => {
+    const { removeEffect, undo } = useStore.getState()
+    removeEffect('fx-glow')
+    expect(kinds()).toEqual(['warp2d', 'grain'])
+    undo()
+    expect(kinds()).toEqual(['warp2d', 'glow', 'grain'])
+  })
+
+  it('toggles enabled without touching order', () => {
+    useStore.getState().patchEffect('fx-warp', { enabled: false })
+    expect(useStore.getState().settings.effects[0].enabled).toBe(false)
+    expect(kinds()).toEqual(['warp2d', 'glow', 'grain'])
   })
 })
 
@@ -82,6 +139,7 @@ describe('share links', () => {
   it('round-trips settings through the URL encoding', () => {
     const s = createDefaultSettings()
     s.layers[0].hex = '#00ffaa'
+    s.effects.push({ ...s.effects[1], id: 'dup' })
     const encoded = encodeShare(s)
     expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/)
     const b64 = encoded.replace(/-/g, '+').replace(/_/g, '/')

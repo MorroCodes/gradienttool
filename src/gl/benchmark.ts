@@ -1,5 +1,5 @@
 import { RenderTarget, UnsignedByteType, type WebGPURenderer } from 'three/webgpu'
-import { createDefaultSettings, makeLayer } from '@/state/defaults'
+import { createDefaultSettings, makeEffect, makeLayer } from '@/state/defaults'
 import { PREVIEW_QUALITIES, type PreviewQuality, type Settings } from '@/state/types'
 import { GradientEngine } from './engine'
 import { TIERS, previewPixelRatio } from './quality'
@@ -21,10 +21,7 @@ export function benchmarkSettings(): Settings {
       makeLayer({ hex: '#ff5ad1', x: 0.6, y: 0.4, size: 0.4, shape: 'conic', blend: 'overlay', opacity: 0.6 }),
       makeLayer({ hex: '#3affc8', x: 0.3, y: 0.2, size: 0.5, shape: 'diamond', blend: 'screen', opacity: 0.5 }),
     ],
-    warp3d: { ...s.warp3d, enabled: true },
-    fluted: { ...s.fluted, enabled: true },
-    chromatic: { ...s.chromatic, enabled: true },
-    vignette: { ...s.vignette, enabled: true },
+    effects: [makeEffect('warp2d'), makeEffect('warp3d'), makeEffect('fluted'), makeEffect('chromatic'), makeEffect('glow'), makeEffect('vignette'), makeEffect('grain')],
   }
 }
 

@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createDefaultSettings, makeLayer } from '@/state/defaults'
+import { createDefaultSettings, makeEffect, makeLayer } from '@/state/defaults'
 import { SHAPES, type Settings } from '@/state/types'
 import { buildSvg, embedRasterSvg, falloff } from './svg'
 
 const plain = (): Settings => {
   const s = createDefaultSettings()
-  s.warp2d.enabled = false
-  s.glow.enabled = false
-  s.grain.enabled = false
+  s.effects = []
   return s
 }
 
@@ -69,25 +67,56 @@ describe('buildSvg', () => {
     expect(buildSvg(s, 10, 10).svg).not.toContain(`fill="${s.background.hex}"`)
   })
 
-  it('reports features that cannot be vectorised', () => {
+  it('reports features that cannot be vectorised, in stack order', () => {
     const s = plain()
-    s.warp3d.enabled = true
-    s.fluted.enabled = true
-    s.glitch.enabled = true
-    s.chromatic.enabled = true
-    s.halftone.enabled = true
-    s.dither.enabled = true
-    s.warp2d = { ...s.warp2d, enabled: true, type: 'swirl' }
-    expect(buildSvg(s, 10, 10).dropped).toEqual(['3D warp', 'Fluted glass', 'Glitch', 'Chromatic aberration', 'Halftone', 'Dithering', 'Swirl warp'])
+    s.effects = [
+      makeEffect('warp3d'),
+      makeEffect('fluted'),
+      makeEffect('glitch'),
+      makeEffect('chromatic'),
+      makeEffect('halftone'),
+      makeEffect('dither'),
+      makeEffect('warp2d', { type: 'swirl' }),
+    ]
+    expect(buildSvg(s, 10, 10).dropped).toEqual(['Warp 3D', 'Fluted glass', 'Glitch', 'Chromatic aberration', 'Halftone', 'Dithering', 'Warp 2D (swirl)'])
+  })
+
+  it('ignores disabled effects', () => {
+    const s = plain()
+    s.effects = [makeEffect('fluted', { enabled: false }), makeEffect('glow', { enabled: false })]
+    const { svg, dropped } = buildSvg(s, 10, 10)
+    expect(dropped).toEqual([])
+    expect(svg).not.toContain('<filter')
   })
 
   it('approximates 2D warp, glow and grain with filters', () => {
-    const s = createDefaultSettings()
-    const { svg, dropped } = buildSvg(s, 10, 10)
+    const { svg, dropped } = buildSvg(createDefaultSettings(), 10, 10)
     expect(svg).toContain('feDisplacementMap')
-    expect(svg).toContain('id="glow"')
-    expect(svg).toContain('id="grain"')
+    expect(svg).toContain('feGaussianBlur')
+    expect(svg).toContain('feTurbulence')
     expect(dropped).toEqual([])
+  })
+
+  it('applies effects in stack order, each wrapping the ones before it', () => {
+    const filterFor = (svg: string, id: string) => svg.match(new RegExp(`<filter id="${id}".*?</filter>`))?.[0] ?? ''
+    const a = plain()
+    a.effects = [makeEffect('warp2d'), makeEffect('glow')]
+    const b = plain()
+    b.effects = [makeEffect('glow'), makeEffect('warp2d')]
+    const svgA = buildSvg(a, 10, 10).svg
+    const svgB = buildSvg(b, 10, 10).svg
+    expect(filterFor(svgA, 'fx0')).toContain('feDisplacementMap')
+    expect(filterFor(svgB, 'fx0')).toContain('feComponentTransfer')
+    // The last effect is the outermost group.
+    expect(svgA).toContain('<g filter="url(#fx1)"><g filter="url(#fx0)">')
+  })
+
+  it('emits a separate filter for each copy of a repeated effect', () => {
+    const s = plain()
+    s.effects = [makeEffect('glow', { intensity: 0.5 }), makeEffect('glow', { intensity: 1.5 })]
+    const { svg } = buildSvg(s, 10, 10)
+    expect(svg.match(/<filter id="fx\d"/g)).toHaveLength(2)
+    expect(svg).toMatch(/values="0\.5\d* 0/)
   })
 })
 

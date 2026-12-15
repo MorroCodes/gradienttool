@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultSettings } from './defaults'
 import { clampSize, normalizeSettings, parseHex } from './normalize'
-import { MAX_PIXELS, MAX_SIZE, MIN_SIZE } from './types'
+import { MAX_PIXELS, MAX_SIZE, MIN_SIZE, type Effect } from './types'
 
 describe('parseHex', () => {
   it('accepts 6-digit, 3-digit and prefix-less colours', () => {
@@ -45,20 +45,59 @@ describe('normalizeSettings', () => {
       width: '100',
       blendSpace: 'cmyk',
       evil: true,
-      glow: { enabled: 'yes', intensity: 2, blend: 'burn', tint: 'red' },
+      effects: [{ id: 'g', kind: 'glow', enabled: 'yes', intensity: 2, blend: 'burn', tint: 'red', evil: 1 }],
       layers: [{ id: 'x', hex: 'nope', shape: 'hexagon', size: 0.3, blend: 'multiply' }],
     })
     const d = createDefaultSettings()
+    const defaultGlow = d.effects.find((e) => e.kind === 'glow') as Effect<'glow'>
     expect(s.width).toBe(d.width)
     expect(s.blendSpace).toBe(d.blendSpace)
     expect('evil' in s).toBe(false)
-    expect(s.glow.enabled).toBe(d.glow.enabled)
-    expect(s.glow.intensity).toBe(2)
-    expect(s.glow.blend).toBe(d.glow.blend)
-    expect(s.glow.tint).toBe(d.glow.tint)
+    expect(s.effects).toHaveLength(1)
+    const glow = s.effects[0] as Effect<'glow'>
+    expect(glow.id).toBe('g')
+    expect(glow.enabled).toBe(true)
+    expect(glow.intensity).toBe(2)
+    expect(glow.blend).toBe(defaultGlow.blend)
+    expect(glow.tint).toBe(defaultGlow.tint)
+    expect('evil' in glow).toBe(false)
     expect(s.layers).toHaveLength(1)
     expect(s.layers[0]).toMatchObject({ id: 'x', shape: 'radial', size: 0.3, blend: 'multiply' })
     expect(s.layers[0].hex).toMatch(/^#[0-9a-f]{6}$/)
+  })
+
+  it('keeps effect order and allows the same effect several times', () => {
+    const s = normalizeSettings({
+      effects: [
+        { id: 'a', kind: 'fluted', count: 12 },
+        { id: 'b', kind: 'warp2d', type: 'swirl' },
+        { id: 'c', kind: 'fluted', count: 40 },
+      ],
+    })
+    expect(s.effects.map((e) => e.kind)).toEqual(['fluted', 'warp2d', 'fluted'])
+    expect((s.effects[1] as Effect<'warp2d'>).type).toBe('swirl')
+    expect((s.effects[2] as Effect<'fluted'>).count).toBe(40)
+  })
+
+  it('discards unknown effect kinds and repairs duplicate or missing ids', () => {
+    const s = normalizeSettings({ effects: [{ id: 'same', kind: 'glow' }, { id: 'same', kind: 'grain' }, { kind: 'laser' }, { kind: 'vignette' }, 'junk'] })
+    expect(s.effects.map((e) => e.kind)).toEqual(['glow', 'grain', 'vignette'])
+    expect(new Set(s.effects.map((e) => e.id)).size).toBe(3)
+  })
+
+  it('migrates the old fixed-slot format, keeping only enabled effects in pipeline order', () => {
+    const s = normalizeSettings({
+      version: 1,
+      grain: { enabled: true, amount: 0.2 },
+      fluted: { enabled: true, count: 9 },
+      glow: { enabled: false, intensity: 3 },
+      warp2d: { enabled: true, type: 'noise' },
+    })
+    expect(s.effects.map((e) => e.kind)).toEqual(['warp2d', 'fluted', 'grain'])
+    expect((s.effects[0] as Effect<'warp2d'>).type).toBe('noise')
+    expect((s.effects[1] as Effect<'fluted'>).count).toBe(9)
+    expect((s.effects[2] as Effect<'grain'>).amount).toBe(0.2)
+    expect(s.version).toBe(2)
   })
 
   it('clamps imported canvas sizes', () => {

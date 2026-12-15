@@ -1,6 +1,8 @@
-import { HalfFloatType, NodeMaterial, NoBlending, QuadMesh, RenderTarget, Vector2, type WebGPURenderer } from 'three/webgpu'
-import type { Settings } from '@/state/types'
-import { Fn, max, smoothstep, texture, uniform, uv, vec2, vec4, type N } from '../tsl'
+import { HalfFloatType, NodeMaterial, NoBlending, QuadMesh, RenderTarget, Vector2, Vector3, type WebGPURenderer } from 'three/webgpu'
+import type { Effect, Glow } from '@/state/types'
+import { hexToLinear } from '../color'
+import { Fn, max, min, smoothstep, texture, uniform, uv, vec2, vec3, vec4, type N } from '../tsl'
+import type { EffectGetter, PassModule } from '../types'
 
 /** Long side of the glow buffer. Blur extent is relative to this, so glow looks the same at any output size. */
 const GLOW_BASE = 320
@@ -145,8 +147,7 @@ export class GlowChain {
     }
   }
 
-  update(s: Settings) {
-    const g = s.glow
+  update(g: Glow) {
     this.threshold.value = g.threshold
     this.knee.value = 0.02 + g.softness * 0.5
     LEVEL_FACTORS.forEach((f, i) => {
@@ -174,5 +175,35 @@ export class GlowChain {
       s.material.dispose()
     }
     this.down = []
+  }
+}
+
+/** Adds the blurred bright areas back onto the image. */
+export function createGlowComposite(e: Effect<'glow'>, src: N, chain: GlowChain, get: EffectGetter<'glow'>): PassModule {
+  const intensity = uniform(0.5)
+  const tint = uniform(new Vector3(1, 1, 1))
+
+  const node = Fn(() => {
+    const uvN = uv()
+    const c = src.sample(uvN)
+    let glow: N = vec3(0)
+    chain.levelTextures.forEach((t, i) => {
+      glow = glow.add(t.sample(uvN).rgb.mul(chain.levelWeights[i]))
+    })
+    glow = glow.mul(tint).mul(intensity)
+    const rgb = e.blend === 'screen' ? c.rgb.add(glow).sub(min(c.rgb, 1).mul(min(glow, 1))) : c.rgb.add(glow)
+    return vec4(rgb, min(c.a.add(max(max(glow.r, glow.g), glow.b)), 1))
+  })()
+
+  return {
+    node,
+    update: (s) => {
+      const g = get(s)
+      if (!g) return
+      chain.update(g)
+      intensity.value = g.intensity
+      const t = hexToLinear(g.tint)
+      tint.value.set(t[0], t[1], t[2])
+    },
   }
 }

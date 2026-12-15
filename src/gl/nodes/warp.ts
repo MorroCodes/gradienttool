@@ -1,14 +1,14 @@
 import { Euler, Vector3 } from 'three/webgpu'
-import type { Settings, Warp2D, Warp3D } from '@/state/types'
-import { fbm, noise3, rotate2, type Ctx } from '../context'
-import { clamp, dot, float, length, max, normalize, pow, reflect, select, smoothstep, uniform, vec2, vec3, type N } from '../tsl'
-import type { FrameInfo, Updater } from '../types'
+import type { Warp2D, Warp3D } from '@/state/types'
+import { fbm, noise3, posFromUv, rotate2, uvFromPos, type Ctx } from '../context'
+import { Fn, clamp, dot, float, length, max, normalize, pow, reflect, select, smoothstep, uniform, uv, vec2, vec3, vec4, type N } from '../tsl'
+import type { EffectGetter, PassModule } from '../types'
 
 const rad = (d: number) => (d * Math.PI) / 180
 
 export interface Warp2DModule {
   apply: (p: N) => N
-  update: Updater
+  setParams: (w: Warp2D) => void
 }
 
 export function createWarp2D(ctx: Ctx, type: Warp2D['type']): Warp2DModule {
@@ -56,14 +56,13 @@ export function createWarp2D(ctx: Ctx, type: Warp2D['type']): Warp2DModule {
     }
   }
 
-  const update: Updater = (s: Settings) => {
-    const w = s.warp2d
+  const setParams = (w: Warp2D) => {
     amount.value = w.amount
     scale.value = w.scale
     speed.value = w.speed
     octaves.value = w.octaves
   }
-  return { apply, update }
+  return { apply, setParams }
 }
 
 export interface Warp3DResult {
@@ -77,7 +76,7 @@ export interface Warp3DResult {
 
 export interface Warp3DModule {
   apply: (p: N) => Warp3DResult
-  update: Updater
+  setParams: (w: Warp3D) => void
 }
 
 export function createWarp3D(ctx: Ctx): Warp3DModule {
@@ -137,8 +136,7 @@ export function createWarp3D(ctx: Ctx): Warp3DModule {
     return { p: uvp, gain, spec }
   }
 
-  const update: Updater = (s: Settings, _f: FrameInfo) => {
-    const w: Warp3D = s.warp3d
+  const setParams = (w: Warp3D) => {
     const e = new Euler(rad(w.rotateX), rad(w.rotateY), rad(w.rotateZ), 'XYZ')
     n.value.set(0, 0, 1).applyEuler(e)
     eu.value.set(1, 0, 0).applyEuler(e)
@@ -154,5 +152,37 @@ export function createWarp3D(ctx: Ctx): Warp3DModule {
     shade.value = w.shade
     fresnel.value = w.fresnel
   }
-  return { apply, update }
+  return { apply, setParams }
+}
+
+/**
+ * Warp as a post-process: resamples the image produced so far. Warps at the very start of the
+ * stack are folded into the gradient itself instead (see createBasePass), which keeps them sharp.
+ */
+export function createWarp2DPass(ctx: Ctx, type: Warp2D['type'], src: N, get: EffectGetter<'warp2d'>): PassModule {
+  const warp = createWarp2D(ctx, type)
+  const node = Fn(() => src.sample(uvFromPos(ctx, warp.apply(posFromUv(ctx, uv())))))()
+  return {
+    node,
+    update: (s) => {
+      const e = get(s)
+      if (e) warp.setParams(e)
+    },
+  }
+}
+
+export function createWarp3DPass(ctx: Ctx, src: N, get: EffectGetter<'warp3d'>): PassModule {
+  const warp = createWarp3D(ctx)
+  const node = Fn(() => {
+    const r = warp.apply(posFromUv(ctx, uv()))
+    const c = src.sample(uvFromPos(ctx, r.p))
+    return vec4(c.rgb.mul(r.gain).add(vec3(r.spec).mul(c.a)), c.a)
+  })()
+  return {
+    node,
+    update: (s) => {
+      const e = get(s)
+      if (e) warp.setParams(e)
+    },
+  }
 }

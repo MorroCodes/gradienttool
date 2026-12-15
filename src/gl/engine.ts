@@ -1,12 +1,22 @@
-import { LinearSRGBColorSpace, NodeMaterial, NoToneMapping, QuadMesh, type RenderTarget, type WebGPURenderer } from 'three/webgpu'
-import type { Settings } from '@/state/types'
+import {
+  LinearSRGBColorSpace,
+  MirroredRepeatWrapping,
+  NodeMaterial,
+  NoToneMapping,
+  QuadMesh,
+  type RenderTarget,
+  type WebGPURenderer,
+} from 'three/webgpu'
+import type { Effect, Settings } from '@/state/types'
 import { createCtx } from './context'
 import { texture } from './tsl'
-import { createChromaticPass, createDistortPass } from './nodes/distort'
-import { createFinalPass, type FinalModule } from './nodes/final'
-import { GlowChain, makeMaterial, makeTarget } from './nodes/glow'
+import { createChromaticPass, createFlutedPass, createGlitchPass } from './nodes/distort'
+import { GlowChain, createGlowComposite, makeMaterial, makeTarget } from './nodes/glow'
 import { createBasePass } from './nodes/gradient'
-import type { FrameInfo, Updater } from './types'
+import { createDitherPass, createGrainPass, createHalftonePass, createOutputPass, createVignettePass } from './nodes/post'
+import { createWarp2DPass, createWarp3DPass } from './nodes/warp'
+import { enabledEffects } from '@/state/effects'
+import { effectAt, type FrameInfo, type PassModule, type Updater } from './types'
 
 export interface RenderOptions {
   /** `null` draws to the canvas. */
@@ -19,9 +29,36 @@ export interface RenderOptions {
   premultiplied?: boolean
 }
 
-interface Pass {
+interface Step {
   target: RenderTarget
   material: NodeMaterial
+  /** Runs before the pass is sized or drawn, e.g. to resize helper buffers. */
+  prepare?: (width: number, height: number) => void
+  /** Runs right before the pass is drawn, e.g. to render helper buffers. */
+  before?: () => void
+}
+
+/** The parts of an effect that change the generated shader (everything else is a uniform). */
+const effectKey = (e: Effect): unknown => {
+  switch (e.kind) {
+    case 'warp2d':
+      return e.type
+    case 'fluted':
+      return [e.profile, e.frost > 0]
+    case 'chromatic':
+      return [e.mode, e.spectral]
+    case 'glow':
+    case 'vignette':
+      return e.blend
+    case 'halftone':
+      return [e.mode, e.shape]
+    case 'dither':
+      return [e.algorithm, e.mono]
+    case 'grain':
+      return e.mono
+    default:
+      return null
+  }
 }
 
 /** Anything that changes the shader graph. Slider-style values are uniforms and are not part of the key. */
@@ -29,20 +66,11 @@ export const topologyKey = (s: Settings): string =>
   JSON.stringify([
     s.layers.filter((l) => l.visible).map((l) => [l.shape, l.blend]),
     s.blendSpace,
-    s.warp2d.enabled && s.warp2d.type,
-    s.warp3d.enabled,
-    s.fluted.enabled && [s.fluted.profile, s.fluted.frost > 0],
-    s.glitch.enabled,
-    s.chromatic.enabled && [s.chromatic.mode, s.chromatic.spectral],
-    s.glow.enabled && s.glow.blend,
-    s.vignette.enabled && s.vignette.blend,
-    s.halftone.enabled && [s.halftone.mode, s.halftone.shape],
-    s.dither.enabled && [s.dither.algorithm, s.dither.mono],
-    s.grain.enabled && s.grain.mono,
+    enabledEffects(s).map((e) => [e.kind, effectKey(e)]),
   ])
 
 export const configureRenderer = (renderer: WebGPURenderer) => {
-  // The final pass writes sRGB-encoded values itself, so the renderer must not convert again.
+  // The output pass writes sRGB-encoded values itself, so the renderer must not convert again.
   renderer.outputColorSpace = LinearSRGBColorSpace
   renderer.toneMapping = NoToneMapping
 }
@@ -54,15 +82,20 @@ export class GradientEngine {
   private readonly rt1 = makeTarget(1, 1)
   private settings: Settings | null = null
   private key = ''
-  private passes: Pass[] = []
+  private steps: Step[] = []
   private updaters: Updater[] = []
-  private glow: GlowChain | null = null
-  private final: FinalModule | null = null
-  private finalMaterial: NodeMaterial | null = null
+  private glows: GlowChain[] = []
+  private setPremultiplied: ((on: boolean) => void) | null = null
+  private outputMaterial: NodeMaterial | null = null
   private readonly renderer: WebGPURenderer
 
   constructor(renderer: WebGPURenderer) {
     this.renderer = renderer
+    // Mirrored edges keep warps and refraction from smearing the border pixels.
+    for (const rt of [this.rt0, this.rt1]) {
+      rt.texture.wrapS = MirroredRepeatWrapping
+      rt.texture.wrapT = MirroredRepeatWrapping
+    }
   }
 
   setSettings(settings: Settings) {
@@ -75,43 +108,84 @@ export class GradientEngine {
   }
 
   private disposeGraph() {
-    for (const p of this.passes) p.material.dispose()
-    this.finalMaterial?.dispose()
-    this.glow?.dispose()
-    this.passes = []
+    for (const step of this.steps) step.material.dispose()
+    this.outputMaterial?.dispose()
+    for (const glow of this.glows) glow.dispose()
+    this.steps = []
     this.updaters = []
-    this.glow = null
-    this.final = null
-    this.finalMaterial = null
+    this.glows = []
+    this.setPremultiplied = null
+    this.outputMaterial = null
   }
 
+  /**
+   * One pass per enabled effect, ping-ponging between two targets. Warps at the very start of the
+   * stack are the exception: they run inside the gradient shader (see createBasePass).
+   */
   private build(s: Settings) {
     this.disposeGraph()
     const { ctx, rt0, rt1 } = this
+    const enabled = enabledEffects(s)
 
-    const base = createBasePass(ctx, s)
-    this.passes.push({ target: rt0, material: makeMaterial(base.node) })
+    let leading = 0
+    while (leading < enabled.length && (enabled[leading].kind === 'warp2d' || enabled[leading].kind === 'warp3d')) leading++
+
+    const base = createBasePass(ctx, s, enabled.slice(0, leading) as (Effect<'warp2d'> | Effect<'warp3d'>)[])
+    this.steps.push({ target: rt0, material: makeMaterial(base.node) })
     this.updaters.push(base.update)
 
     let src = rt0
-    if (s.fluted.enabled || s.glitch.enabled) {
-      const m = createDistortPass(ctx, s, texture(src.texture))
-      this.passes.push({ target: rt1, material: makeMaterial(m.node) })
-      this.updaters.push(m.update)
-      src = rt1
-    }
-    if (s.chromatic.enabled) {
+    enabled.forEach((e, i) => {
+      if (i < leading) return
+      const input = texture(src.texture)
       const dst = src === rt0 ? rt1 : rt0
-      const m = createChromaticPass(ctx, s, texture(src.texture))
-      this.passes.push({ target: dst, material: makeMaterial(m.node) })
-      this.updaters.push(m.update)
-      src = dst
-    }
+      let pass: PassModule
+      let extra: Pick<Step, 'prepare' | 'before'> = {}
 
-    this.glow = s.glow.enabled ? new GlowChain(texture(src.texture)) : null
-    this.final = createFinalPass(ctx, s, texture(src.texture), this.glow)
-    this.finalMaterial = makeMaterial(this.final.node)
-    this.updaters.push(this.final.update)
+      switch (e.kind) {
+        case 'warp2d':
+          pass = createWarp2DPass(ctx, e.type, input, effectAt<'warp2d'>(i))
+          break
+        case 'warp3d':
+          pass = createWarp3DPass(ctx, input, effectAt<'warp3d'>(i))
+          break
+        case 'fluted':
+          pass = createFlutedPass(ctx, e, input, effectAt<'fluted'>(i))
+          break
+        case 'glitch':
+          pass = createGlitchPass(ctx, input, effectAt<'glitch'>(i), i)
+          break
+        case 'chromatic':
+          pass = createChromaticPass(ctx, e, input, effectAt<'chromatic'>(i))
+          break
+        case 'glow': {
+          const chain = new GlowChain(texture(src.texture))
+          this.glows.push(chain)
+          pass = createGlowComposite(e, input, chain, effectAt<'glow'>(i))
+          extra = { prepare: (w, h) => chain.ensureSize(w, h), before: () => chain.render(this.renderer, this.quad) }
+          break
+        }
+        case 'vignette':
+          pass = createVignettePass(ctx, e, input, effectAt<'vignette'>(i))
+          break
+        case 'halftone':
+          pass = createHalftonePass(ctx, e, input, effectAt<'halftone'>(i))
+          break
+        case 'dither':
+          pass = createDitherPass(ctx, e, input, effectAt<'dither'>(i), i)
+          break
+        case 'grain':
+          pass = createGrainPass(ctx, e, input, effectAt<'grain'>(i), i)
+          break
+      }
+      this.steps.push({ target: dst, material: makeMaterial(pass.node), ...extra })
+      this.updaters.push(pass.update)
+      src = dst
+    })
+
+    const output = createOutputPass(texture(src.texture))
+    this.outputMaterial = makeMaterial(output.node)
+    this.setPremultiplied = output.setPremultiplied
   }
 
   private draw(target: RenderTarget | null, material: NodeMaterial) {
@@ -122,7 +196,7 @@ export class GradientEngine {
 
   render({ target, width, height, time = 0, premultiplied = false }: RenderOptions) {
     const s = this.settings
-    if (!s || !this.final || !this.finalMaterial) return
+    if (!s || !this.outputMaterial || !this.setPremultiplied) return
     configureRenderer(this.renderer)
 
     const w = Math.max(1, Math.round(width))
@@ -139,12 +213,14 @@ export class GradientEngine {
 
     const frame: FrameInfo = { width: w, height: h, aspect: w / h, time }
     for (const update of this.updaters) update(s, frame)
-    this.final.setPremultiplied(premultiplied)
-    this.glow?.ensureSize(w, h)
+    this.setPremultiplied(premultiplied)
+    for (const step of this.steps) step.prepare?.(w, h)
 
-    for (const p of this.passes) this.draw(p.target, p.material)
-    this.glow?.render(this.renderer, this.quad)
-    this.draw(target, this.finalMaterial)
+    for (const step of this.steps) {
+      step.before?.()
+      this.draw(step.target, step.material)
+    }
+    this.draw(target, this.outputMaterial)
     this.renderer.setRenderTarget(null)
   }
 

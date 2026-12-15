@@ -1,10 +1,10 @@
 import { Vector2, Vector3 } from 'three/webgpu'
-import type { ColorLayer, Settings } from '@/state/types'
+import type { ColorLayer, Effect, Settings } from '@/state/types'
 import { posFromUv, type Ctx } from '../context'
 import { blendColors, hexToLinear, hexToSrgb, linearToOklab, linearToSrgbNode, oklabToLinear, srgbToLinearNode } from '../color'
 import { Fn, atan, float, max, mix, smoothstep, uniform, uv, vec2, vec3, vec4, abs, length, type N } from '../tsl'
-import type { FrameInfo, Updater } from '../types'
-import { createWarp2D, createWarp3D } from './warp'
+import { effectAt, type FrameInfo, type Updater } from '../types'
+import { createWarp2D, createWarp3D, type Warp2DModule, type Warp3DModule } from './warp'
 
 const rad = (d: number) => (d * Math.PI) / 180
 
@@ -50,14 +50,22 @@ export interface BasePassModule {
   update: Updater
 }
 
-export function createBasePass(ctx: Ctx, s: Settings): BasePassModule {
+type LeadingWarp = { kind: '2d'; module: Warp2DModule; index: number } | { kind: '3d'; module: Warp3DModule; index: number }
+
+/**
+ * Renders the colour layers. `warps` are the warp effects at the start of the stack: they only
+ * move coordinates, so they are evaluated inside the gradient instead of resampling an image,
+ * which keeps them sharp. They sit at positions 0..n-1 of the enabled effects.
+ */
+export function createBasePass(ctx: Ctx, s: Settings, warps: (Effect<'warp2d'> | Effect<'warp3d'>)[]): BasePassModule {
   const layers = s.layers.filter((l) => l.visible)
   const accInLinear = s.blendSpace === 'linear'
   const bgColor = uniform(new Vector3())
   const bgAlpha = uniform(1)
 
-  const warp3d = s.warp3d.enabled ? createWarp3D(ctx) : null
-  const warp2d = s.warp2d.enabled ? createWarp2D(ctx, s.warp2d.type) : null
+  const leading: LeadingWarp[] = warps.map((w, index) =>
+    w.kind === 'warp3d' ? { kind: '3d', module: createWarp3D(ctx), index } : { kind: '2d', module: createWarp2D(ctx, w.type), index },
+  )
 
   const layerUniforms: LayerUniforms[] = layers.map(() => ({
     center: uniform(new Vector2()),
@@ -81,13 +89,15 @@ export function createBasePass(ctx: Ctx, s: Settings): BasePassModule {
     let p: N = posFromUv(ctx, uv())
     let gain: N = float(1)
     let spec: N = float(0)
-    if (warp3d) {
-      const r = warp3d.apply(p)
-      p = r.p
-      gain = r.gain
-      spec = r.spec
+    // A chain of warp passes samples the previous result, so the *last* warp moves the coordinate first.
+    for (const w of [...leading].reverse()) {
+      if (w.kind === '3d') {
+        const r = w.module.apply(p)
+        p = r.p
+        spec = r.spec.mul(gain).add(spec)
+        gain = r.gain.mul(gain)
+      } else p = w.module.apply(p)
     }
-    if (warp2d) p = warp2d.apply(p)
 
     const acc = vec4(bgColor, bgAlpha).toVar('acc')
     layers.forEach((layer, i) => {
@@ -127,8 +137,12 @@ export function createBasePass(ctx: Ctx, s: Settings): BasePassModule {
         const c = toSpace(l.hex)
         u.color.value.set(c[0], c[1], c[2])
       })
-    warp3d?.update(st, f)
-    warp2d?.update(st, f)
+    for (const w of leading) {
+      const e = effectAt(w.index)(st)
+      if (!e) continue
+      if (w.kind === '3d') w.module.setParams(e as Effect<'warp3d'>)
+      else w.module.setParams(e as Effect<'warp2d'>)
+    }
   }
 
   return { node, update }

@@ -176,14 +176,10 @@ export interface Grain {
   mono: boolean
 }
 
-export interface Settings {
-  version: 1
-  width: number
-  height: number
-  background: { hex: string; transparent: boolean }
-  blendSpace: BlendSpace
-  seed: number
-  layers: ColorLayer[]
+export const EFFECT_TYPES = ['warp2d', 'warp3d', 'fluted', 'glitch', 'chromatic', 'glow', 'vignette', 'halftone', 'dither', 'grain'] as const
+export type EffectType = (typeof EFFECT_TYPES)[number]
+
+export interface EffectParams {
   warp2d: Warp2D
   warp3d: Warp3D
   fluted: FlutedGlass
@@ -196,17 +192,20 @@ export interface Settings {
   grain: Grain
 }
 
-export type EffectKey =
-  | 'warp2d'
-  | 'warp3d'
-  | 'fluted'
-  | 'glitch'
-  | 'chromatic'
-  | 'glow'
-  | 'vignette'
-  | 'halftone'
-  | 'dither'
-  | 'grain'
+/** One entry of the effect stack. The same type may appear any number of times. */
+export type Effect<T extends EffectType = EffectType> = { [K in T]: { id: string; kind: K } & EffectParams[K] }[T]
+
+export interface Settings {
+  version: 2
+  width: number
+  height: number
+  background: { hex: string; transparent: boolean }
+  blendSpace: BlendSpace
+  seed: number
+  layers: ColorLayer[]
+  /** Applied in order, first entry nearest the gradient. */
+  effects: Effect[]
+}
 
 export const MIN_SIZE = 64
 export const MAX_SIZE = 8192

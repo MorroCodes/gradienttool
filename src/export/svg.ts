@@ -1,3 +1,4 @@
+import { effectNames, enabledEffects } from '@/state/effects'
 import type { BlendMode, ColorLayer, Settings } from '@/state/types'
 
 const CSS_BLEND: Record<BlendMode, string> = {
@@ -166,13 +167,6 @@ export function buildSvg(s: Settings, width: number, height: number): SvgResult 
   const H = s.height
   const c: Ctx = { W, H, defs: [] }
   const dropped: string[] = []
-  if (s.warp3d.enabled) dropped.push('3D warp')
-  if (s.fluted.enabled) dropped.push('Fluted glass')
-  if (s.glitch.enabled) dropped.push('Glitch')
-  if (s.chromatic.enabled) dropped.push('Chromatic aberration')
-  if (s.halftone.enabled) dropped.push('Halftone')
-  if (s.dither.enabled) dropped.push('Dithering')
-  if (s.warp2d.enabled && s.warp2d.type === 'swirl') dropped.push('Swirl warp')
 
   const body = s.layers
     .filter((l) => l.visible)
@@ -193,78 +187,80 @@ export function buildSvg(s: Settings, width: number, height: number): SvgResult 
     })
     .join('\n    ')
 
-  const warp = s.warp2d.enabled && s.warp2d.type !== 'swirl' ? s.warp2d : null
-  if (warp) {
-    const freq = (warp.scale * (warp.type === 'sine' ? 1.6 : 0.9)) / H
-    c.defs.push(
-      `<filter id="warp" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">` +
-        `<feTurbulence type="fractalNoise" baseFrequency="${freq.toFixed(6)}" numOctaves="${Math.round(warp.octaves)}" seed="${Math.round(s.seed)}" result="noise"/>` +
-        `<feDisplacementMap in="SourceGraphic" in2="noise" scale="${n(warp.amount * 2 * H)}" xChannelSelector="R" yChannelSelector="G"/></filter>`,
-    )
-  }
+  const bg = s.background.transparent ? '' : `<rect x="-50%" y="-50%" width="200%" height="200%" fill="${s.background.hex}"/>`
+  let art = `<g style="isolation:isolate">\n    ${bg}\n    ${body}\n  </g>`
 
-  const g = s.glow
-  if (g.enabled) {
-    const [tr, tg, tb] = hexToRgb(g.tint).map((v) => v / 255)
-    const slope = 1 / Math.max(1 - g.threshold, 0.05)
-    const intercept = -g.threshold * slope
-    const blur = (0.01 + g.radius * 0.07) * H
-    c.defs.push(
-      `<filter id="glow" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">` +
-        `<feComponentTransfer in="SourceGraphic" result="bright"><feFuncR type="linear" slope="${n(slope)}" intercept="${n(intercept)}"/><feFuncG type="linear" slope="${n(slope)}" intercept="${n(intercept)}"/><feFuncB type="linear" slope="${n(slope)}" intercept="${n(intercept)}"/></feComponentTransfer>` +
-        `<feGaussianBlur in="bright" stdDeviation="${n(blur)}" result="blur"/>` +
-        `<feColorMatrix in="blur" type="matrix" values="${n(tr * g.intensity)} 0 0 0 0 0 ${n(tg * g.intensity)} 0 0 0 0 0 ${n(tb * g.intensity)} 0 0 0 0 0 1 0" result="tinted"/>` +
-        (g.blend === 'screen'
-          ? `<feBlend in="SourceGraphic" in2="tinted" mode="screen"/>`
-          : `<feComposite in="SourceGraphic" in2="tinted" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/>`) +
-        `</filter>`,
-    )
-  }
-
-  const v = s.vignette
-  const vignette = v.enabled
-    ? (() => {
+  // Each effect wraps everything below it, mirroring the order of the render pipeline.
+  const names = effectNames(enabledEffects(s))
+  enabledEffects(s).forEach((e, i) => {
+    const id = `fx${i}`
+    switch (e.kind) {
+      case 'warp2d': {
+        if (e.type === 'swirl') {
+          dropped.push(`${names[i]} (swirl)`)
+          break
+        }
+        const freq = (e.scale * (e.type === 'sine' ? 1.6 : 0.9)) / H
+        c.defs.push(
+          `<filter id="${id}" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">` +
+            `<feTurbulence type="fractalNoise" baseFrequency="${freq.toFixed(6)}" numOctaves="${Math.round(e.octaves)}" seed="${Math.round(s.seed)}" result="noise"/>` +
+            `<feDisplacementMap in="SourceGraphic" in2="noise" scale="${n(e.amount * 2 * H)}" xChannelSelector="R" yChannelSelector="G"/></filter>`,
+        )
+        art = `<g filter="url(#${id})">${art}</g>`
+        break
+      }
+      case 'glow': {
+        const [tr, tg, tb] = hexToRgb(e.tint).map((v) => v / 255)
+        const slope = 1 / Math.max(1 - e.threshold, 0.05)
+        const intercept = -e.threshold * slope
+        const blur = (0.01 + e.radius * 0.07) * H
+        const ramp = `slope="${n(slope)}" intercept="${n(intercept)}"`
+        c.defs.push(
+          `<filter id="${id}" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">` +
+            `<feComponentTransfer in="SourceGraphic" result="bright"><feFuncR type="linear" ${ramp}/><feFuncG type="linear" ${ramp}/><feFuncB type="linear" ${ramp}/></feComponentTransfer>` +
+            `<feGaussianBlur in="bright" stdDeviation="${n(blur)}" result="blur"/>` +
+            `<feColorMatrix in="blur" type="matrix" values="${n(tr * e.intensity)} 0 0 0 0 0 ${n(tg * e.intensity)} 0 0 0 0 0 ${n(tb * e.intensity)} 0 0 0 0 0 1 0" result="tinted"/>` +
+            (e.blend === 'screen'
+              ? `<feBlend in="SourceGraphic" in2="tinted" mode="screen"/>`
+              : `<feComposite in="SourceGraphic" in2="tinted" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/>`) +
+            `</filter>`,
+        )
+        art = `<g filter="url(#${id})">${art}</g>`
+        break
+      }
+      case 'vignette': {
         // Same elliptical-to-circular blend as the shader, expressed as the gradient's radii.
-        const rx = v.radius / ((2 / W) * (1 - v.roundness) + (2 / H) * v.roundness)
-        const ry = (v.radius * H) / 2
-        const inner = Math.max(0, 1 - v.softness)
-        const body = Array.from({ length: 9 }, (_, i) => {
-          const t = i / 8
-          const o = inner + (1 - inner) * t
-          return `<stop offset="${n(o)}" stop-color="${v.hex}" stop-opacity="${n(smoothstep(0, 1, t) * v.intensity)}"/>`
+        const rx = e.radius / ((2 / W) * (1 - e.roundness) + (2 / H) * e.roundness)
+        const ry = (e.radius * H) / 2
+        const inner = Math.max(0, 1 - e.softness)
+        const stopsXml = Array.from({ length: 9 }, (_, k) => {
+          const t = k / 8
+          return `<stop offset="${n(inner + (1 - inner) * t)}" stop-color="${e.hex}" stop-opacity="${n(smoothstep(0, 1, t) * e.intensity)}"/>`
         }).join('')
         c.defs.push(
-          `<radialGradient id="vig" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(${n(v.cx * W)} ${n(v.cy * H)}) scale(${n(rx)} ${n(ry)})">${body}</radialGradient>`,
+          `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(${n(e.cx * W)} ${n(e.cy * H)}) scale(${n(rx)} ${n(ry)})">${stopsXml}</radialGradient>`,
         )
-        const blend = v.blend === 'multiply' ? ' style="mix-blend-mode:multiply"' : ''
-        return `<rect width="${W}" height="${H}" fill="url(#vig)"${blend}/>`
-      })()
-    : ''
-
-  const gr = s.grain
-  const grain = gr.enabled
-    ? (() => {
+        const blend = e.blend === 'multiply' ? ' style="mix-blend-mode:multiply"' : ''
+        art = `<g style="isolation:isolate">${art}<rect width="${W}" height="${H}" fill="url(#${id})"${blend}/></g>`
+        break
+      }
+      case 'grain': {
         c.defs.push(
-          `<filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${n(0.8 / gr.size)}" numOctaves="2" seed="${Math.round(s.seed)}"/><feColorMatrix type="saturate" values="${gr.mono ? 0 : 1}"/></filter>`,
+          `<filter id="${id}" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${n(0.8 / e.size)}" numOctaves="2" seed="${Math.round(s.seed) + i}"/><feColorMatrix type="saturate" values="${e.mono ? 0 : 1}"/></filter>`,
         )
-        return `<rect width="${W}" height="${H}" filter="url(#grain)" opacity="${n(Math.min(1, gr.amount * 2.2))}" style="mix-blend-mode:overlay"/>`
-      })()
-    : ''
-
-  const bg = s.background.transparent ? '' : `<rect width="${W}" height="${H}" fill="${s.background.hex}"/>`
-  const artFilter = [warp ? 'warp' : '', g.enabled ? 'glow' : ''].filter(Boolean)
-  // Nested groups apply the warp first and the glow on top of the warped art, like the render pipeline.
-  let art = `<g style="isolation:isolate">\n    ${body}\n  </g>`
-  for (const f of artFilter) art = `<g filter="url(#${f})">${art}</g>`
+        art = `<g style="isolation:isolate">${art}<rect width="${W}" height="${H}" filter="url(#${id})" opacity="${n(Math.min(1, e.amount * 2.2))}" style="mix-blend-mode:overlay"/></g>`
+        break
+      }
+      default:
+        dropped.push(names[i])
+    }
+  })
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${W} ${H}">`,
     `  <defs>${c.defs.join('')}<clipPath id="frame"><rect width="${W}" height="${H}"/></clipPath></defs>`,
-    `  <g clip-path="url(#frame)" style="isolation:isolate">`,
-    `  ${bg}`,
+    `  <g clip-path="url(#frame)">`,
     `  ${art}`,
-    `  ${vignette}`,
-    `  ${grain}`,
     `  </g>`,
     `</svg>`,
   ].join('\n')

@@ -1,0 +1,15 @@
+{
+  "name": "gradienttool-verify",
+  "private": true,
+  "type": "module",
+  "description": "Browser-level verification for Gradient Tool: UI end-to-end checks and WebGPU/WebGL2 render parity. Kept out of the app's dependencies on purpose.",
+  "scripts": {
+    "e2e": "node e2e.mjs webgl",
+    "e2e:webgpu": "node e2e.mjs webgpu",
+    "parity": "node parity.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.66.0",
+    "sharp": "^0.35.6"
+  }
+}

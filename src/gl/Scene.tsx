@@ -6,7 +6,7 @@ import { runBenchmark, readDeviceHints } from './benchmark'
 import { GradientEngine, configureRenderer } from './engine'
 import { registerRenderer } from './renderer'
 import { renderPixels } from '@/export/raster'
-import { createDefaultSettings } from '@/state/defaults'
+import { PRESETS, createDefaultSettings, makeEffect } from '@/state/defaults'
 import { buildSvg } from '@/export/svg'
 
 const forceWebGL = typeof location !== 'undefined' && new URLSearchParams(location.search).get('backend') === 'webgl'
@@ -38,7 +38,7 @@ function EngineDriver() {
     engine.current = e
     registerRenderer(gl)
     if (import.meta.env.DEV) {
-      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, renderPixels, defaults: createDefaultSettings, buildSvg }
+      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, renderPixels, defaults: createDefaultSettings, buildSvg, makeEffect, presets: PRESETS }
     }
     useStore.getState().setBackend(readDeviceHints(gl).backend)
     invalidate()

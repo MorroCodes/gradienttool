@@ -1,0 +1,87 @@
+# Gradient Tool — notes for agents
+
+Browser tool for making glowing gradients: draggable colour blobs plus an ordered, repeatable stack of effects, rendered live with **WebGPU** (react-three-fiber + three.js TSL shaders, WebGL2 fallback) and exported as PNG/JPEG/WebP/SVG. Stack: Vite, React 19, TypeScript 7, Tailwind v4, shadcn/ui (Base UI flavour), zustand.
+
+Read this file first; it is the map. Depth lives in `docs/`:
+
+| Doc | Read it when |
+|---|---|
+| [`docs/architecture.md`](docs/architecture.md) | touching the renderer, effect stack, state, export or UI structure. Explains *why* things are the way they are. |
+| [`docs/extending.md`](docs/extending.md) | adding an effect, layer shape, blend mode, size preset or export format (step-by-step checklists). |
+| [`docs/testing.md`](docs/testing.md) | verifying a change. Covers the unit tests, the browser harness in `scripts/verify/`, and what headless Chromium can and cannot show. |
+| [`README.md`](README.md) | user-facing feature list. Keep it in sync when behaviour changes. |
+
+## Commands
+
+```bash
+npm install
+npm run dev          # Vite; the port is printed and is NOT always 5173 (another server may hold it)
+npm run build        # tsc -b && vite build
+npm run typecheck    # tsc -p tsconfig.app.json --noEmit   (fast, use constantly)
+npm run lint         # oxlint (shadcn files in src/components/ui warn about fast-refresh; ignore those)
+npm test             # vitest, pure logic only (no GPU in node)
+```
+
+Browser verification is separate and needs a dev server: `scripts/verify/` (see `docs/testing.md`).
+Add `?backend=webgl` to the URL to force the WebGL2 backend.
+
+## Repo map
+
+```
+src/state/     types.ts (the data model), defaults.ts (presets, effect defaults), normalize.ts (validates untrusted input +
+               migrates old documents), store.ts (zustand: document, undo/redo, prefs, UI flags), effects.ts, randomize.ts
+src/gl/        engine.ts (pass graph from the effect stack), nodes/* (TSL shader modules), color.ts, context.ts,
+               tsl.ts (loosely-typed TSL facade), quality.ts + benchmark.ts (preview resolution), renderer.ts, Scene.tsx (R3F canvas)
+src/export/    encode.ts, raster.ts (offscreen render + readback), exportImage.ts (orchestration), svg.ts, size.ts
+src/ui/        Sidebar (Colors, Effects), RightSidebar (Canvas above Export), Workspace (artboard, zoom/pan, resize handles),
+               Toolbar, ColorHandles, EffectsPanel (drag-reorderable stack), bound.tsx (store-bound form fields), sizePresets.ts
+src/components/ui/   shadcn components (generated, a few hand-edited, see below)
+scripts/verify/      Playwright + sharp harness: UI end-to-end and WebGPU/WebGL2 render parity (own package.json)
+```
+
+## Invariants that are easy to break
+
+These were each learned the hard way. Breaking one usually fails *silently* (wrong look, not an error).
+
+1. **Slider values are uniforms; only structure rebuilds shaders.** `topologyKey()` in `gl/engine.ts` decides what triggers a rebuild (layer shapes/blends, blend space, the ordered list of enabled effect kinds plus their compile-time options). Dragging a slider must never change it. `engine.test.ts` guards this. If you add a compile-time branch to a shader, add it to `effectKey()`.
+2. **Everything resolution-dependent is relative to artboard height** (blob size, warp scale, halftone/dither cells via `ctx.unit`, glow radius, grain) so preview and a 4x export match. Never use raw pixel constants in a shader; `scripts/verify/parity.mjs` and the 400px-vs-1600px comparison in `docs/testing.md` check this.
+3. **Effect passes bind to a *position* among enabled effects** (`effectAt(i)`), not to an id. That is why swapping two effects of the same kind needs no rebuild. Don't capture an effect object from build time inside an `update` closure; read it from the current `Settings`.
+4. **Warps at the top of the stack are folded into the gradient shader** (`createBasePass`), others resample the previous image. Folded warps must be applied in **reverse** stack order (a chain of passes samples the previous result, so the last warp moves the coordinate first); 3D shading terms compose accordingly. `parity.mjs` checks folded == post-pass.
+5. **The effect stack holds linear, premultiplied colour in half-float targets.** Effects that think in display terms (halftone, dither, grain) convert in and out (`toDisplay`/`fromDisplay` in `nodes/post.ts`). The last pass (`createOutputPass`) encodes sRGB itself and `configureRenderer` sets the renderer to *linear output* so nothing is converted twice. Canvas gets premultiplied alpha, readback gets straight alpha.
+6. **WebGL2 `readRenderTargetPixelsAsync` returns rows bottom-up; WebGPU top-down.** `export/raster.ts` flips WebGL rows. Any new readback path must too.
+7. **`uv()` inside a `QuadMesh` pass has its origin top-left, v pointing down.** Shader-space positions (`posFromUv` in `gl/context.ts`) are aspect-corrected with **y up**, x in [-aspect/2, aspect/2], y in [-0.5, 0.5]. Layer positions in `Settings` are 0..1 fractions of the artboard with (0,0) top-left.
+8. **An effect's discriminant is `kind`, not `type`.** Warp 2D has its own `type` parameter (liquid/noise/waves/swirl); naming the discriminant `type` collapses the union to `never`. User-visible names live in `state/effects.ts`.
+9. **Settings are untrusted on the way in.** Everything from localStorage, JSON import and share links goes through `normalizeSettings` (merge onto defaults, drop unknown keys, validate enums, clamp sizes, repair ids, migrate the pre-stack format). Bump `Settings.version` and extend `normalize.ts` if you change the schema; don't rename the localStorage keys (`gradienttool:doc:v1` is a historical name, the schema version is inside the document).
+10. **Randomness is seeded.** No `Math.random` in shaders or render state; hashes take `ctx.seed` (+ a per-position salt so repeated glitch/dither/grain effects differ). Needed for reproducible export and later animation.
+11. **Time has a single source: `ctx.time`.** Stills render at `time = 0`. Animation later means looping `engine.render({ time })`; keep it that way.
+12. **Preview vs export use the same engine** (`GradientEngine`); export builds a throwaway instance (`renderPixels`). Don't fork the render path.
+
+## Conventions and gotchas
+
+- **TypeScript 7 (native), `erasableSyntaxOnly`**: no enums, no constructor parameter properties. Path alias `@/` -> `src/`.
+- **TSL is loosely typed on purpose.** `gl/tsl.ts` re-exports TSL as `any` (`type N = any`) because the published typings fight dynamic graph building. Keep `any` confined to `src/gl`. Shader code builds graphs in plain JS: loops are unrolled in TS, `Fn(() => …)()` wraps a pass, `uniform()` values are mutated through `.value`.
+- **Don't use three's `BloomNode`**: it sizes itself from the drawing buffer, so glow would change with resolution. `nodes/glow.ts` has its own fixed ~320px pyramid.
+- **shadcn here is the "base-nova" style on `@base-ui/react`**, and `cn` comes from the `cn` npm package (re-exported by `@/lib/utils`). Generated files we edited by hand (re-running `shadcn add` will overwrite them): `slider.tsx` (forwards `aria-label` to the thumb input so sliders have an accessible name), `accordion.tsx` (header `flex-1`), `scroll-area.tsx` (dropped an unused import).
+- **Fonts**: General Sans is hot-linked from Fontshare in `index.html` (not on npm; the build sandbox could not reach it). JetBrains Mono is self-hosted. Falls back to system sans.
+- **No React StrictMode** (`main.tsx`): it would create and destroy the GPU device twice in dev.
+- **Dev hook**: in `npm run dev` only, `window.__gt = { gl, engine, store, renderPixels, defaults, buildSvg, makeEffect, presets }` (see `gl/Scene.tsx`). The verification scripts depend on it; it is tree-shaken from production builds.
+- **Lazy loading**: `gl/Scene` and `export/raster` pull in three.js and are loaded on demand so the UI paints first. Keep three.js imports out of `ui/`, `state/` and `export/{encode,size,svg,exportImage}.ts`. `import type` is fine.
+- **Comments**: only where the *why* isn't obvious. The code already follows that; keep it.
+- **Tests**: vitest runs in node, so GPU code can't be tested there. Factor decisions into pure functions (`topologyKey`, `pickTier`, `exportSize`, `matchPreset`…) and test those; verify shaders with `scripts/verify`.
+
+## Status and known gaps
+
+Done: colour layers (5 shapes, 13 blend modes, OKLab/sRGB/linear), ordered repeatable effect stack (warp 2D/3D, fluted glass, glitch, chromatic aberration, glow, vignette, halftone, dithering, grain), draggable artboard + size presets, preview-quality tiers with an automatic benchmark, PNG/JPEG/WebP/SVG export, undo/redo, presets, share links, autosave, migration of older saved documents.
+
+Things a future agent should know are **unverified or open**:
+
+- **WebGPU on-screen presentation was never seen on a real GPU.** The sandbox's headless Chromium runs WebGPU shaders (SwiftShader) but cannot present a WebGPU canvas, so WebGPU was verified through offscreen render + readback, and the visible UI through WebGL2. Worth a manual check in a real browser.
+- **Preview-quality tier budgets (`gl/quality.ts`) and benchmark thresholds were never tuned on real hardware.** Only the logic is tested (`benchmark.test.ts`).
+- **Size-preset dimensions** (`ui/sizePresets.ts`) are recommended platform sizes from memory; re-check the platform-specific ones.
+- **SVG export is an approximation** by design: 3D warp, fluted glass, glitch, chromatic aberration, halftone, dithering and the swirl warp are dropped and reported. Conic/diamond layers are approximated with wedges/stacked polygons.
+- A warp placed *after* other effects can't show gradient beyond the frame (it mirrors edges); only leading warps are exact.
+- Export is capped at 8192 px per side and 36 MP (`state/types.ts`); there is no tiled rendering.
+- The UI is desktop-only (fixed 340px + 280px side panels); no responsive layout.
+- No CI yet; `scripts/verify` is run by hand.
+
+Ideas not started: animation (time scrubber, keyframes, video export via WebCodecs, all through `time`), per-effect mix/opacity, effect presets, image/text layers, tiled export, self-hosted General Sans.

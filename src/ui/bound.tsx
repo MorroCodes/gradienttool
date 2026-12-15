@@ -9,7 +9,7 @@ import { Slider } from '@/components/ui/slider'
 import { cn } from '@/lib/utils'
 import { clamp, parseHex } from '@/state/normalize'
 import { useStore } from '@/state/store'
-import type { EffectKey, Settings } from '@/state/types'
+import type { Effect, EffectType } from '@/state/types'
 
 const eyeDropperSupported = typeof window !== 'undefined' && 'EyeDropper' in window
 
@@ -171,53 +171,47 @@ export function SelectField<T extends string>({ label, value, options, onChange 
 
 type KeysOfType<T, V> = { [P in keyof T]: T[P] extends V ? P : never }[keyof T]
 
-type SectionKey = EffectKey
-
-const useSectionValue = <K extends SectionKey>(section: K, field: keyof Settings[K]) =>
-  useStore((s) => (s.settings[section] as unknown as Record<string, unknown>)[field as string])
-
-const usePatch = <K extends SectionKey>(section: K) => {
-  const patch = useStore((s) => s.patchSection)
-  return (field: keyof Settings[K], value: unknown) => patch(section, { [field]: value } as Partial<Settings[K]>)
-}
-
-interface BoundBase<K extends SectionKey> {
-  section: K
+/** Fields bound to one effect instance, so the same effect type can appear several times. */
+interface BoundBase<T extends EffectType> {
+  effect: Effect<T>
   label: string
 }
 
-export function NumField<K extends SectionKey>({
-  section,
+const valueOf = (effect: object, field: string) => (effect as Record<string, unknown>)[field]
+
+const usePatchEffect = <T extends EffectType>(effect: Effect<T>) => {
+  const patch = useStore((s) => s.patchEffect)
+  return (field: string, value: unknown) => patch(effect.id, { [field]: value } as never)
+}
+
+export function NumField<T extends EffectType>({
+  effect,
   field,
   label,
   ...rest
-}: BoundBase<K> & { field: KeysOfType<Settings[K], number>; min: number; max: number; step?: number; unit?: string; displayScale?: number; disabled?: boolean }) {
-  const value = useSectionValue(section, field) as number
-  const patch = usePatch(section)
-  return <SliderField label={label} value={value} onChange={(v) => patch(field, v)} {...rest} />
+}: BoundBase<T> & { field: KeysOfType<Effect<T>, number>; min: number; max: number; step?: number; unit?: string; displayScale?: number; disabled?: boolean }) {
+  const patch = usePatchEffect(effect)
+  return <SliderField label={label} value={valueOf(effect, field as string) as number} onChange={(v) => patch(field as string, v)} {...rest} />
 }
 
-export function BoolField<K extends SectionKey>({ section, field, label }: BoundBase<K> & { field: KeysOfType<Settings[K], boolean> }) {
-  const value = useSectionValue(section, field) as boolean
-  const patch = usePatch(section)
-  return <CheckboxField label={label} checked={value} onChange={(v) => patch(field, v)} />
+export function BoolField<T extends EffectType>({ effect, field, label }: BoundBase<T> & { field: KeysOfType<Effect<T>, boolean> }) {
+  const patch = usePatchEffect(effect)
+  return <CheckboxField label={label} checked={valueOf(effect, field as string) as boolean} onChange={(v) => patch(field as string, v)} />
 }
 
-export function HexField<K extends SectionKey>({ section, field, label }: BoundBase<K> & { field: KeysOfType<Settings[K], string> }) {
-  const value = useSectionValue(section, field) as string
-  const patch = usePatch(section)
-  return <ColorField label={label} value={value} onChange={(v) => patch(field, v)} />
+export function HexField<T extends EffectType>({ effect, field, label }: BoundBase<T> & { field: KeysOfType<Effect<T>, string> }) {
+  const patch = usePatchEffect(effect)
+  return <ColorField label={label} value={valueOf(effect, field as string) as string} onChange={(v) => patch(field as string, v)} />
 }
 
-export function EnumField<K extends SectionKey, T extends string>({
-  section,
+export function EnumField<T extends EffectType, V extends string>({
+  effect,
   field,
   label,
   options,
-}: BoundBase<K> & { field: keyof Settings[K]; options: readonly Option<T>[] }) {
-  const value = useSectionValue(section, field) as T
-  const patch = usePatch(section)
-  return <SelectField label={label} value={value} options={options} onChange={(v) => patch(field, v)} />
+}: BoundBase<T> & { field: keyof Effect<T>; options: readonly Option<V>[] }) {
+  const patch = usePatchEffect(effect)
+  return <SelectField label={label} value={valueOf(effect, field as string) as V} options={options} onChange={(v) => patch(field as string, v)} />
 }
 
 export function FieldGroup({ children, className }: { children: ReactNode; className?: string }) {

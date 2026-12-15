@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { createDefaultSettings, makeLayer, uid } from './defaults'
+import { createDefaultSettings, makeEffect, makeLayer, uid } from './defaults'
 import { normalizeSettings } from './normalize'
-import type { ColorLayer, EffectKey, ExportPrefs, PreviewQuality, Settings } from './types'
+import type { ColorLayer, Effect, EffectParams, EffectType, ExportPrefs, PreviewQuality, Settings } from './types'
 
 const DOC_KEY = 'gradienttool:doc:v1'
 const PREFS_KEY = 'gradienttool:prefs:v1'
@@ -100,6 +100,9 @@ interface State {
   /** True while the user drags a slider, handle or artboard edge. */
   interacting: boolean
   showHandles: boolean
+  showRightPanel: boolean
+  /** Which effect cards are open in the sidebar. */
+  expandedEffects: Record<string, boolean>
   /** Render-scale multiplier applied while interacting if frames are slow. */
   interactionScale: number
   backend: 'webgpu' | 'webgl' | 'unknown'
@@ -107,7 +110,12 @@ interface State {
   lastAt: number
 
   patchRoot: (partial: Partial<Settings>, key?: string) => void
-  patchSection: <K extends EffectKey>(section: K, partial: Partial<Settings[K]>) => void
+  addEffect: (type: EffectType, index?: number) => string
+  patchEffect: <T extends EffectType>(id: string, partial: Partial<EffectParams[T]>) => void
+  removeEffect: (id: string) => void
+  duplicateEffect: (id: string) => void
+  moveEffect: (id: string, toIndex: number) => void
+  toggleEffectExpanded: (id: string) => void
   patchBackground: (partial: Partial<Settings['background']>) => void
   setSize: (width: number, height: number) => void
   addLayer: (partial?: Partial<ColorLayer>) => void
@@ -128,6 +136,7 @@ interface State {
   rerunBenchmark: () => void
   setInteracting: (on: boolean) => void
   setShowHandles: (on: boolean) => void
+  setShowRightPanel: (on: boolean) => void
   setInteractionScale: (scale: number) => void
 }
 
@@ -158,6 +167,8 @@ export const useStore = create<State>((set, get) => {
     benchmarkNonce: 0,
     interacting: false,
     showHandles: true,
+    showRightPanel: true,
+    expandedEffects: {},
     interactionScale: 1,
     backend: 'unknown',
     lastKey: '',
@@ -168,10 +179,48 @@ export const useStore = create<State>((set, get) => {
       const { settings, selectedLayerId } = get()
       if (!settings.layers.some((l) => l.id === selectedLayerId)) set({ selectedLayerId: settings.layers[0]?.id ?? null })
     },
-    patchSection: (section, partial) => {
+    addEffect: (type, index) => {
       const s = get().settings
-      commit({ ...s, [section]: { ...s[section], ...partial } }, `${section}:${Object.keys(partial).join(',')}`)
+      const effect = makeEffect(type)
+      const effects = [...s.effects]
+      effects.splice(index ?? effects.length, 0, effect)
+      commit({ ...s, effects }, `addfx:${effect.id}`)
+      set((st) => ({ expandedEffects: { ...st.expandedEffects, [effect.id]: true } }))
+      return effect.id
     },
+    patchEffect: (id, partial) => {
+      const s = get().settings
+      commit(
+        { ...s, effects: s.effects.map((e) => (e.id === id ? ({ ...e, ...partial } as Effect) : e)) },
+        `fx:${id}:${Object.keys(partial).join(',')}`,
+      )
+    },
+    removeEffect: (id) => {
+      const s = get().settings
+      commit({ ...s, effects: s.effects.filter((e) => e.id !== id) }, `rmfx:${id}`)
+    },
+    duplicateEffect: (id) => {
+      const s = get().settings
+      const idx = s.effects.findIndex((e) => e.id === id)
+      if (idx < 0) return
+      const copy = { ...s.effects[idx], id: uid() } as Effect
+      const effects = [...s.effects]
+      effects.splice(idx + 1, 0, copy)
+      commit({ ...s, effects }, `dupfx:${copy.id}`)
+      set((st) => ({ expandedEffects: { ...st.expandedEffects, [copy.id]: true } }))
+    },
+    moveEffect: (id, toIndex) => {
+      const s = get().settings
+      const from = s.effects.findIndex((e) => e.id === id)
+      if (from < 0) return
+      const to = Math.max(0, Math.min(s.effects.length - 1, toIndex))
+      if (from === to) return
+      const effects = [...s.effects]
+      const [item] = effects.splice(from, 1)
+      effects.splice(to, 0, item)
+      commit({ ...s, effects }, `movefx:${id}:${Date.now()}`)
+    },
+    toggleEffectExpanded: (id) => set((st) => ({ expandedEffects: { ...st.expandedEffects, [id]: !st.expandedEffects[id] } })),
     patchBackground: (partial) => {
       const s = get().settings
       commit({ ...s, background: { ...s.background, ...partial } }, `bg:${Object.keys(partial).join(',')}`)
@@ -261,6 +310,7 @@ export const useStore = create<State>((set, get) => {
     rerunBenchmark: () => set((st) => ({ benchmarkNonce: st.benchmarkNonce + 1 })),
     setInteracting: (interacting) => set({ interacting }),
     setShowHandles: (showHandles) => set({ showHandles }),
+    setShowRightPanel: (showRightPanel) => set({ showRightPanel }),
     setInteractionScale: (interactionScale) => set({ interactionScale }),
   }
 })

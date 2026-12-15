@@ -1,9 +1,10 @@
-import { createDefaultSettings, makeLayer } from './defaults'
+import { createDefaultSettings, EFFECT_DEFAULTS, makeLayer, uid } from './defaults'
 import {
   BLEND_MODES,
   BLEND_SPACES,
   CHROMATIC_MODES,
   DITHER_ALGORITHMS,
+  EFFECT_TYPES,
   FLUTE_PROFILES,
   GLOW_BLENDS,
   HALFTONE_MODES,
@@ -15,6 +16,8 @@ import {
   VIGNETTE_BLENDS,
   WARP2D_TYPES,
   type ColorLayer,
+  type Effect,
+  type EffectType,
   type Settings,
 } from './types'
 
@@ -74,6 +77,43 @@ export function clampSize(width: number, height: number) {
   return { width: w, height: h }
 }
 
+const EFFECT_ENUMS: Partial<Record<EffectType, Record<string, readonly string[]>>> = {
+  warp2d: { type: WARP2D_TYPES },
+  fluted: { profile: FLUTE_PROFILES },
+  chromatic: { mode: CHROMATIC_MODES },
+  glow: { blend: GLOW_BLENDS },
+  vignette: { blend: VIGNETTE_BLENDS },
+  halftone: { mode: HALFTONE_MODES, shape: HALFTONE_SHAPES },
+  dither: { algorithm: DITHER_ALGORITHMS },
+}
+
+const isEffectType = (v: unknown): v is EffectType => EFFECT_TYPES.includes(v as EffectType)
+
+const normalizeEffect = (type: EffectType, raw: unknown, id: string): Effect =>
+  ({ id, kind: type, ...mergeInto(EFFECT_DEFAULTS[type], raw, EFFECT_ENUMS[type]) }) as Effect
+
+/** Effects used to be one fixed slot per type; keep the enabled ones, in the order the old pipeline applied them. */
+function migrateLegacyEffects(raw: Rec): Effect[] {
+  return EFFECT_TYPES.flatMap((type) => {
+    const section = raw[type]
+    return isRec(section) && section.enabled === true ? [normalizeEffect(type, section, uid())] : []
+  })
+}
+
+function normalizeEffects(raw: Rec, fallback: Effect[]): Effect[] {
+  if (!Array.isArray(raw.effects)) return isLegacy(raw) ? migrateLegacyEffects(raw) : fallback
+  const seen = new Set<string>()
+  return raw.effects.filter(isRec).flatMap((e) => {
+    if (!isEffectType(e.kind)) return []
+    // Duplicate or missing ids would make drag-and-drop and edits hit the wrong entry.
+    const id = typeof e.id === 'string' && e.id && !seen.has(e.id) ? e.id : uid()
+    seen.add(id)
+    return [normalizeEffect(e.kind, e, id)]
+  })
+}
+
+const isLegacy = (raw: Rec) => EFFECT_TYPES.some((t) => isRec(raw[t]))
+
 export function normalizeSettings(raw: unknown): Settings {
   const d = createDefaultSettings()
   if (!isRec(raw)) return d
@@ -90,7 +130,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const bg = isRec(raw.background) ? raw.background : {}
 
   return {
-    version: 1,
+    version: 2,
     ...size,
     background: {
       hex: typeof bg.hex === 'string' ? (parseHex(bg.hex) ?? d.background.hex) : d.background.hex,
@@ -99,15 +139,6 @@ export function normalizeSettings(raw: unknown): Settings {
     blendSpace: BLEND_SPACES.includes(raw.blendSpace as never) ? (raw.blendSpace as Settings['blendSpace']) : d.blendSpace,
     seed: typeof raw.seed === 'number' && Number.isFinite(raw.seed) ? raw.seed : d.seed,
     layers,
-    warp2d: mergeInto(d.warp2d, raw.warp2d, { type: WARP2D_TYPES }),
-    warp3d: mergeInto(d.warp3d, raw.warp3d),
-    fluted: mergeInto(d.fluted, raw.fluted, { profile: FLUTE_PROFILES }),
-    glitch: mergeInto(d.glitch, raw.glitch),
-    chromatic: mergeInto(d.chromatic, raw.chromatic, { mode: CHROMATIC_MODES }),
-    glow: mergeInto(d.glow, raw.glow, { blend: GLOW_BLENDS }),
-    vignette: mergeInto(d.vignette, raw.vignette, { blend: VIGNETTE_BLENDS }),
-    halftone: mergeInto(d.halftone, raw.halftone, { mode: HALFTONE_MODES, shape: HALFTONE_SHAPES }),
-    dither: mergeInto(d.dither, raw.dither, { algorithm: DITHER_ALGORITHMS }),
-    grain: mergeInto(d.grain, raw.grain),
+    effects: normalizeEffects(raw, d.effects),
   }
 }

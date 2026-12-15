@@ -6,6 +6,7 @@ import {
   GaugeIcon,
   Link2Icon,
   Loader2Icon,
+  PanelRightIcon,
   RedoIcon,
   RotateCcwIcon,
   ScanEyeIcon,
@@ -39,6 +40,8 @@ export function Toolbar() {
   const patchRoot = useStore((s) => s.patchRoot)
   const showHandles = useStore((s) => s.showHandles)
   const setShowHandles = useStore((s) => s.setShowHandles)
+  const showRightPanel = useStore((s) => s.showRightPanel)
+  const setShowRightPanel = useStore((s) => s.setShowRightPanel)
   const quality = useStore((s) => s.prefs.quality)
   const effective = useStore(selectQuality)
   const setQuality = useStore((s) => s.setQuality)
@@ -175,6 +178,16 @@ export function Toolbar() {
         >
           {backend === 'unknown' ? '…' : backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}
         </span>
+        <Button
+          variant={showRightPanel ? 'secondary' : 'ghost'}
+          size="icon-sm"
+          aria-label="Toggle canvas and export panel"
+          aria-pressed={showRightPanel}
+          title="Show or hide the canvas and export panel"
+          onClick={() => setShowRightPanel(!showRightPanel)}
+        >
+          <PanelRightIcon />
+        </Button>
       </div>
     </div>
   )

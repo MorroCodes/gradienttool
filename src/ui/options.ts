@@ -99,21 +99,3 @@ export const QUALITY_OPTIONS: Option<PreviewQuality | 'auto'>[] = [
   { value: 'high', label: 'High' },
   { value: 'extreme', label: 'Extreme' },
 ]
-
-export interface SizePreset {
-  label: string
-  width: number
-  height: number
-}
-
-export const SIZE_PRESETS: SizePreset[] = [
-  { label: '1:1 · 1080 × 1080', width: 1080, height: 1080 },
-  { label: '4:5 · 1080 × 1350', width: 1080, height: 1350 },
-  { label: '9:16 · 1080 × 1920', width: 1080, height: 1920 },
-  { label: '16:9 · 1920 × 1080', width: 1920, height: 1080 },
-  { label: '16:10 · 1600 × 1000', width: 1600, height: 1000 },
-  { label: '3:2 · 1800 × 1200', width: 1800, height: 1200 },
-  { label: '21:9 · 2560 × 1080', width: 2560, height: 1080 },
-  { label: 'Banner · 1500 × 500', width: 1500, height: 500 },
-  { label: '4K · 3840 × 2160', width: 3840, height: 2160 },
-]
