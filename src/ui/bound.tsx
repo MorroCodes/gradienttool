@@ -1,0 +1,225 @@
+import { PipetteIcon } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { HexColorPicker } from 'react-colorful'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Slider } from '@/components/ui/slider'
+import { cn } from '@/lib/utils'
+import { clamp, parseHex } from '@/state/normalize'
+import { useStore } from '@/state/store'
+import type { EffectKey, Settings } from '@/state/types'
+
+const eyeDropperSupported = typeof window !== 'undefined' && 'EyeDropper' in window
+
+const trimNumber = (v: number, step: number) => {
+  const decimals = Math.max(0, Math.min(4, Math.ceil(-Math.log10(step))))
+  return Number(v.toFixed(decimals)).toString()
+}
+
+interface SliderProps {
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  unit?: string
+  disabled?: boolean
+  /** Display multiplier, e.g. 100 for 0..1 values shown as percentages. */
+  displayScale?: number
+  onChange: (v: number) => void
+}
+
+export function SliderField({ label, value, min, max, step = 0.01, unit, disabled, displayScale = 1, onChange }: SliderProps) {
+  const setInteracting = useStore((s) => s.setInteracting)
+  const shown = trimNumber(value * displayScale, step * displayScale)
+  const [draft, setDraft] = useState<string | null>(null)
+
+  const commit = () => {
+    if (draft === null) return
+    const n = Number(draft)
+    if (Number.isFinite(n)) onChange(clamp(n / displayScale, min, max))
+    setDraft(null)
+  }
+
+  return (
+    <div className={cn('grid gap-1.5', disabled && 'pointer-events-none opacity-50')}>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="flex items-center gap-0.5">
+          <input
+            aria-label={`${label} value`}
+            className="w-14 rounded bg-transparent px-1 py-0.5 text-right font-mono text-xs tabular-nums outline-none hover:bg-muted focus:bg-muted focus:ring-1 focus:ring-ring"
+            value={draft ?? shown}
+            inputMode="decimal"
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+              if (e.key === 'Escape') setDraft(null)
+            }}
+          />
+          {unit && <span className="w-3 font-mono text-muted-foreground">{unit}</span>}
+        </span>
+      </div>
+      <Slider
+        aria-label={label}
+        value={[value]}
+        min={min}
+        max={max}
+        step={step}
+        disabled={disabled}
+        onPointerDown={() => setInteracting(true)}
+        onValueChange={(v) => onChange(Array.isArray(v) ? v[0] : v)}
+        onValueCommitted={() => setInteracting(false)}
+      />
+    </div>
+  )
+}
+
+export function CheckboxField({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <label className={cn('flex cursor-pointer items-center gap-2 text-xs', disabled && 'pointer-events-none opacity-50')}>
+      <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} />
+      <span>{label}</span>
+    </label>
+  )
+}
+
+interface ColorFieldProps {
+  label: string
+  value: string
+  onChange: (hex: string) => void
+  compact?: boolean
+}
+
+export function ColorField({ label, value, onChange, compact }: ColorFieldProps) {
+  // While typing, `draft` holds the partial text; it is cleared once a valid colour is applied.
+  const [draft, setDraft] = useState<string | null>(null)
+  const text = draft ?? value
+
+  const apply = (input: string) => {
+    const hex = parseHex(input)
+    if (hex) {
+      setDraft(null)
+      onChange(hex)
+    } else setDraft(input)
+  }
+
+  const pick = async () => {
+    try {
+      const result = await new (window as unknown as { EyeDropper: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper().open()
+      apply(result.sRGBHex)
+    } catch {
+      /* cancelled */
+    }
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs">
+      {!compact && <span className="text-muted-foreground">{label}</span>}
+      <div className="flex items-center gap-1.5">
+        <Popover>
+          <PopoverTrigger
+            aria-label={`${label} colour`}
+            className="size-7 shrink-0 rounded-md border border-white/20 shadow-inner outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            style={{ backgroundColor: value }}
+          />
+          <PopoverContent className="w-56 gap-3 p-3" align="start">
+            <HexColorPicker color={value} onChange={onChange} className="!w-full" />
+            <div className="flex items-center gap-2">
+              <Input aria-label={`${label} hex`} className="h-8 font-mono text-xs uppercase" value={text} onChange={(e) => apply(e.target.value)} maxLength={7} />
+              {eyeDropperSupported && (
+                <button type="button" aria-label="Pick colour from screen" className="rounded-md border p-1.5 hover:bg-muted" onClick={pick}>
+                  <PipetteIcon className="size-4" />
+                </button>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+        <Input aria-label={`${label} hex value`} className="h-7 w-[5.5rem] px-2 font-mono text-xs uppercase" value={text} onChange={(e) => apply(e.target.value)} maxLength={7} />
+      </div>
+    </div>
+  )
+}
+
+export interface Option<T extends string> {
+  value: T
+  label: string
+}
+
+export function SelectField<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly Option<T>[]; onChange: (v: T) => void }) {
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <Select value={value} items={options as Option<T>[]} onValueChange={(v) => v && onChange(v as T)}>
+        <SelectTrigger size="sm" aria-label={label} className="w-40 text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}
+
+type KeysOfType<T, V> = { [P in keyof T]: T[P] extends V ? P : never }[keyof T]
+
+type SectionKey = EffectKey
+
+const useSectionValue = <K extends SectionKey>(section: K, field: keyof Settings[K]) =>
+  useStore((s) => (s.settings[section] as unknown as Record<string, unknown>)[field as string])
+
+const usePatch = <K extends SectionKey>(section: K) => {
+  const patch = useStore((s) => s.patchSection)
+  return (field: keyof Settings[K], value: unknown) => patch(section, { [field]: value } as Partial<Settings[K]>)
+}
+
+interface BoundBase<K extends SectionKey> {
+  section: K
+  label: string
+}
+
+export function NumField<K extends SectionKey>({
+  section,
+  field,
+  label,
+  ...rest
+}: BoundBase<K> & { field: KeysOfType<Settings[K], number>; min: number; max: number; step?: number; unit?: string; displayScale?: number; disabled?: boolean }) {
+  const value = useSectionValue(section, field) as number
+  const patch = usePatch(section)
+  return <SliderField label={label} value={value} onChange={(v) => patch(field, v)} {...rest} />
+}
+
+export function BoolField<K extends SectionKey>({ section, field, label }: BoundBase<K> & { field: KeysOfType<Settings[K], boolean> }) {
+  const value = useSectionValue(section, field) as boolean
+  const patch = usePatch(section)
+  return <CheckboxField label={label} checked={value} onChange={(v) => patch(field, v)} />
+}
+
+export function HexField<K extends SectionKey>({ section, field, label }: BoundBase<K> & { field: KeysOfType<Settings[K], string> }) {
+  const value = useSectionValue(section, field) as string
+  const patch = usePatch(section)
+  return <ColorField label={label} value={value} onChange={(v) => patch(field, v)} />
+}
+
+export function EnumField<K extends SectionKey, T extends string>({
+  section,
+  field,
+  label,
+  options,
+}: BoundBase<K> & { field: keyof Settings[K]; options: readonly Option<T>[] }) {
+  const value = useSectionValue(section, field) as T
+  const patch = usePatch(section)
+  return <SelectField label={label} value={value} options={options} onChange={(v) => patch(field, v)} />
+}
+
+export function FieldGroup({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn('grid gap-3.5', className)}>{children}</div>
+}
