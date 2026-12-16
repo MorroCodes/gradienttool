@@ -15,7 +15,6 @@ import {
   UndoIcon,
 } from 'lucide-react'
 import { useRef } from 'react'
-import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -25,13 +24,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { downloadBlob } from '@/export/encode'
 import { cn } from '@/lib/utils'
-import { createDefaultSettings, PRESETS } from '@/state/defaults'
-import { normalizeSettings } from '@/state/normalize'
-import { randomizeComposition } from '@/state/randomize'
-import { encodeShare, selectQuality, useStore, type QualitySetting } from '@/state/store'
+import { PRESETS } from '@/state/defaults'
+import { selectQuality, useStore, type QualitySetting } from '@/state/store'
 import { useInstallPrompt, useOnline } from '@/pwa'
+import { useDocumentActions } from './documentActions'
+import { JsonFileInput } from './JsonFileInput'
 import { QUALITY_OPTIONS } from './options'
 
 export function Toolbar() {
@@ -39,8 +37,6 @@ export function Toolbar() {
   const canRedo = useStore((s) => s.future.length > 0)
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
-  const replaceSettings = useStore((s) => s.replaceSettings)
-  const patchRoot = useStore((s) => s.patchRoot)
   const showHandles = useStore((s) => s.showHandles)
   const setShowHandles = useStore((s) => s.setShowHandles)
   const showRightPanel = useStore((s) => s.showRightPanel)
@@ -56,29 +52,7 @@ export function Toolbar() {
   const online = useOnline()
   const { canInstall, install } = useInstallPrompt()
 
-  const copyLink = async () => {
-    const url = `${location.origin}${location.pathname}#s=${encodeShare(useStore.getState().settings)}`
-    try {
-      await navigator.clipboard.writeText(url)
-      toast.success('Share link copied')
-    } catch {
-      toast.error('Could not access the clipboard', { description: url.slice(0, 120) })
-    }
-  }
-
-  const exportJson = () => {
-    const json = JSON.stringify(useStore.getState().settings, null, 2)
-    downloadBlob(new Blob([json], { type: 'application/json' }), 'gradient-settings.json')
-  }
-
-  const importJson = async (file: File) => {
-    try {
-      replaceSettings(normalizeSettings(JSON.parse(await file.text())))
-      toast.success(`Loaded ${file.name}`)
-    } catch {
-      toast.error('That file is not valid gradient settings')
-    }
-  }
+  const { copyLink, exportJson, importJson, applyPreset, randomise, reset } = useDocumentActions()
 
   const changeQuality = (q: QualitySetting) => {
     setQuality(q)
@@ -102,7 +76,7 @@ export function Toolbar() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           {PRESETS.map((p) => (
-            <DropdownMenuItem key={p.name} onClick={() => replaceSettings({ ...p.build(), width: useStore.getState().settings.width, height: useStore.getState().settings.height })}>
+            <DropdownMenuItem key={p.name} onClick={() => applyPreset(p.name)}>
               {p.name}
             </DropdownMenuItem>
           ))}
@@ -113,7 +87,7 @@ export function Toolbar() {
         variant="ghost"
         size="sm"
         title="New random palette and composition"
-        onClick={() => patchRoot(randomizeComposition(useStore.getState().settings, Math.floor(Math.random() * 1e9)), 'randomize')}
+        onClick={randomise}
       >
         <DicesIcon data-icon="inline-start" /> Randomise
       </Button>
@@ -133,7 +107,7 @@ export function Toolbar() {
             <FileUpIcon /> Load settings from JSON
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => replaceSettings(createDefaultSettings())}>
+          <DropdownMenuItem onClick={reset}>
             <RotateCcwIcon /> Reset to default
           </DropdownMenuItem>
           {canInstall && (
@@ -146,17 +120,7 @@ export function Toolbar() {
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <input
-        ref={fileInput}
-        type="file"
-        accept="application/json,.json"
-        hidden
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          if (f) void importJson(f)
-          e.target.value = ''
-        }}
-      />
+      <JsonFileInput inputRef={fileInput} onFile={(f) => void importJson(f)} />
 
       <div className="ml-auto flex items-center gap-2">
         <Button

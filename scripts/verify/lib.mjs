@@ -17,8 +17,8 @@ const ARGS = {
 export const launch = (backend, extraArgs = []) => chromium.launch({ args: [...ARGS[backend], ...extraArgs] })
 
 /** Opens the app and waits for the dev hook (`window.__gt`, only present in `npm run dev`). */
-export async function openApp(browser, backend, { viewport = { width: 1440, height: 900 }, acceptDownloads = false } = {}) {
-  const context = await browser.newContext({ viewport, acceptDownloads })
+export async function openApp(browser, backend, { viewport = { width: 1440, height: 900 }, acceptDownloads = false, contextOptions = {} } = {}) {
+  const context = await browser.newContext({ viewport, acceptDownloads, ...contextOptions })
   const page = await context.newPage()
   const errors = []
   page.on('console', (m) => {

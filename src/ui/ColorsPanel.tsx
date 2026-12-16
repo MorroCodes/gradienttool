@@ -7,7 +7,7 @@ import type { ColorLayer } from '@/state/types'
 import { ColorField, FieldGroup, SelectField, SliderField } from './bound'
 import { BLEND_OPTIONS, SHAPE_OPTIONS } from './options'
 
-function LayerEditor({ layer }: { layer: ColorLayer }) {
+export function LayerEditor({ layer }: { layer: ColorLayer }) {
   const patchLayer = useStore((s) => s.patchLayer)
   const set = (partial: Partial<ColorLayer>) => patchLayer(layer.id, partial)
   const { shape } = layer

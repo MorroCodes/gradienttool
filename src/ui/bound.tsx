@@ -1,12 +1,14 @@
 import { PipetteIcon } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { HexColorPicker } from 'react-colorful'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { useLayoutMode } from '@/hooks/useLayoutMode'
 import { cn } from '@/lib/utils'
+import { revealInScroller } from '@/lib/scroll'
 import { clamp, parseHex } from '@/state/normalize'
 import { useStore } from '@/state/store'
 import type { Effect, EffectType } from '@/state/types'
@@ -97,7 +99,15 @@ interface ColorFieldProps {
 export function ColorField({ label, value, onChange, compact }: ColorFieldProps) {
   // While typing, `draft` holds the partial text; it is cleared once a valid colour is applied.
   const [draft, setDraft] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  // On phones the picker opens inside the sheet: a popover would float over the gradient being edited.
+  const inline = useLayoutMode() !== 'desktop'
   const text = draft ?? value
+
+  useEffect(() => {
+    if (expanded && root.current) revealInScroller(root.current)
+  }, [expanded])
 
   const apply = (input: string) => {
     const hex = parseHex(input)
@@ -116,30 +126,42 @@ export function ColorField({ label, value, onChange, compact }: ColorFieldProps)
     }
   }
 
+  const eyeDropper = eyeDropperSupported && (
+    <button type="button" aria-label="Pick colour from screen" className="rounded-md border p-1.5 hover:bg-muted" onClick={pick}>
+      <PipetteIcon className="size-4" />
+    </button>
+  )
+  const swatchClass = 'size-7 shrink-0 rounded-md border border-white/20 shadow-inner outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
   return (
-    <div className="flex items-center justify-between gap-2 text-xs">
-      {!compact && <span className="text-muted-foreground">{label}</span>}
-      <div className="flex items-center gap-1.5">
-        <Popover>
-          <PopoverTrigger
-            aria-label={`${label} colour`}
-            className="size-7 shrink-0 rounded-md border border-white/20 shadow-inner outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            style={{ backgroundColor: value }}
-          />
-          <PopoverContent className="w-56 gap-3 p-3" align="start">
-            <HexColorPicker color={value} onChange={onChange} className="!w-full" />
-            <div className="flex items-center gap-2">
-              <Input aria-label={`${label} hex`} className="h-8 font-mono text-xs uppercase" value={text} onChange={(e) => apply(e.target.value)} maxLength={7} />
-              {eyeDropperSupported && (
-                <button type="button" aria-label="Pick colour from screen" className="rounded-md border p-1.5 hover:bg-muted" onClick={pick}>
-                  <PipetteIcon className="size-4" />
-                </button>
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
-        <Input aria-label={`${label} hex value`} className="h-7 w-[5.5rem] px-2 font-mono text-xs uppercase" value={text} onChange={(e) => apply(e.target.value)} maxLength={7} />
+    <div ref={root} className="grid gap-2">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        {!compact && <span className="text-muted-foreground">{label}</span>}
+        <div className="flex items-center gap-1.5">
+          {inline ? (
+            <button type="button" aria-label={`${label} colour`} aria-expanded={expanded} className={swatchClass} style={{ backgroundColor: value }} onClick={() => setExpanded((v) => !v)} />
+          ) : (
+            <Popover>
+              <PopoverTrigger aria-label={`${label} colour`} className={swatchClass} style={{ backgroundColor: value }} />
+              <PopoverContent className="w-56 gap-3 p-3" align="start">
+                <HexColorPicker color={value} onChange={onChange} className="!w-full" />
+                <div className="flex items-center gap-2">
+                  <Input aria-label={`${label} hex`} className="h-8 font-mono text-xs uppercase" value={text} onChange={(e) => apply(e.target.value)} maxLength={7} />
+                  {eyeDropper}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+          <Input aria-label={`${label} hex value`} className="h-7 w-[5.5rem] px-2 font-mono text-xs uppercase" value={text} onChange={(e) => apply(e.target.value)} maxLength={7} />
+        </div>
       </div>
+      {inline && expanded && (
+        <div className="grid gap-2.5 rounded-lg border bg-card/40 p-3" data-testid="inline-color-picker">
+          {/* Shorter than the default 200px so the swatch row and the whole picker fit in a half-height sheet. */}
+          <HexColorPicker color={value} onChange={onChange} className="!h-36 !w-full" />
+          {eyeDropper && <div className="flex justify-end">{eyeDropper}</div>}
+        </div>
+      )}
     </div>
   )
 }

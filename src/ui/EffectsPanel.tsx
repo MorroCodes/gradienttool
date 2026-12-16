@@ -23,7 +23,7 @@ import {
 
 const DRAG_TYPE = 'application/x-gradient-effect'
 
-function EffectBody({ effect }: { effect: Effect }): ReactElement {
+export function EffectBody({ effect }: { effect: Effect }): ReactElement {
   switch (effect.kind) {
     case 'warp2d':
       return <Warp2DPanel effect={effect} />

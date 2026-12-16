@@ -38,7 +38,7 @@ Warps at the very top of the stack move the gradient's own coordinates, so they 
 
 **Preview quality** – *Low / Medium / High / Extreme*, or *Auto*. On first visit Auto runs a short GPU benchmark of a demanding effect stack and picks the highest tier that holds its frame budget; the result is cached per device. While you drag something, the render scale drops temporarily if frames get slow. Export is always full resolution, whatever the preview quality.
 
-**Export** – in the panel on the right (hide it from the toolbar).
+**Export** – in the panel on the right (hide it from the toolbar; on a phone it is the Export tab).
 
 - *Image*: PNG, JPEG, WebP or AVIF at 1–4× (capped by the GPU texture limit and a 36 MP budget), with a quality slider for the lossy formats. PNG, WebP and AVIF keep transparency; JPEG fills it with the background colour (the panel says so). AVIF is encoded with libavif compiled to WebAssembly in a Web Worker, because browsers can't encode AVIF from a canvas; it is only downloaded when you export one, and files are small but encode slower than the other formats (about 6 s for 25 MP).
 - *SVG* has its own panel and download button, marked "Partial support", because it can't reproduce everything:
@@ -58,8 +58,9 @@ src/
     engine.ts        builds one pass per enabled effect from the stack, renders to the canvas or an offscreen target
     nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, post (vignette, halftone, dither, grain, output)
   export/   raster encoding, SVG generation, export sizing
-  ui/       sidebars (colours, effect stack, canvas + export), artboard (resize, zoom/pan, colour handles, hideable for a clean view), toolbar
-scripts/verify/   Playwright harness: UI end-to-end and WebGPU/WebGL2 render parity
+  ui/       sidebars (colours, effect stack, canvas + export), artboard (resize, zoom/pan/pinch, colour handles, hideable for a clean view), toolbar
+  ui/mobile/ the phone layout: editing sheet under the canvas, tab bar, touch reordering, right-hand menu
+scripts/verify/   Playwright harness: UI end-to-end, phone layout, offline/PWA and WebGPU/WebGL2 render parity
 ```
 
 Shaders are written in TSL, so the same graph runs on WebGPU and WebGL2; the two backends were compared pixel by pixel and match. Slider values are uniforms: only structural changes (adding a layer, changing a shape or blend mode, adding, removing, enabling or reordering effects of different kinds) rebuild the shader graph, so dragging never recompiles. Swapping two effects of the same kind just swaps their parameters.
@@ -69,6 +70,16 @@ Everything that depends on resolution is expressed relative to the artboard heig
 ### Ready for animation
 
 Stills are the only output today, but the engine is built for motion later: a single `time` uniform drives every time-dependent effect, rendering is a pure function (`engine.render({ target, width, height, time })`), noise is seeded rather than random, and the settings are plain serialisable data that keyframes can later target. A video export would loop over `time` using the same offscreen path as image export.
+
+## On a phone
+
+Below 1024px wide (and on any landscape phone) the app switches to a touch layout built around the canvas:
+
+- The gradient is on top and **the editing sheet never covers it**: the sheet sits under the canvas and the canvas re-fits above it, always keeping at least 40% of the screen. Long panels scroll inside the sheet. Drag the handle (or tap it) to switch between half and tall; drag it down to close.
+- A tab bar at the bottom opens **Colors, Effects, Canvas** and **Export**, each with an icon and a small status line (`3 colours`, `4 on`, `1080×1350`, `PNG 2×`). Tap the open tab to collapse the sheet. Colors is open by default.
+- Colors and effects are lists you reorder by dragging the grip. Tapping one slides its controls over the list, with a back arrow; "Add effect" shows a grid of every effect.
+- Floating icons on the canvas: undo, redo, hide/show the interface (a clean view of just the gradient), and **⋯**, which opens a drawer from the right with presets, randomise, share/save/load/reset, preview quality and the performance test, and the install option.
+- Pinch to zoom, drag to pan, double-tap to fit; drag the corners of the canvas to resize it. In landscape the sheet docks to the side with a vertical tab rail.
 
 ## Offline and installable (PWA)
 

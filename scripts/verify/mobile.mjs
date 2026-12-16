@@ -1,0 +1,671 @@
+/**
+ * Mobile layout checks. Touch-emulated Chromium (isMobile + hasTouch) at phone and tablet sizes.
+ *
+ *   node mobile.mjs [webgl|webgpu]
+ *
+ * The central rule under test: the editing sheet never covers the canvas. `canvasClear` is asserted
+ * in every sheet state, with and without a detail pane, at every size. Touch drags go through CDP
+ * (`Input.dispatchTouchEvent`) because Playwright's touchscreen only taps. See ../../docs/testing.md.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import sharp from 'sharp'
+import { createChecker, launch, openApp } from './lib.mjs'
+
+const backend = process.argv[2] === 'webgpu' ? 'webgpu' : 'webgl'
+const OUT_DIR = process.env.OUT_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), 'gradient-mobile-'))
+const { check, finish } = createChecker()
+const browser = await launch(backend)
+const allErrors = []
+
+const PHONE = { isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
+
+async function open(width, height, extra = {}) {
+  const app = await openApp(browser, backend, { viewport: { width, height }, acceptDownloads: true, contextOptions: { ...PHONE, ...extra } })
+  await app.page.waitForSelector('[data-testid=mobile-app]', { timeout: 20_000 })
+  await app.page.waitForSelector('[data-testid=artboard] canvas', { timeout: 20_000 })
+  await app.page.waitForTimeout(400)
+  app.cdp = await app.context.newCDPSession(app.page)
+  allErrors.push(app.errors)
+  return app
+}
+
+const settings = (page) => page.evaluate(() => window.__gt.store.getState().settings)
+const snapOf = (page) => page.getByTestId('sheet').getAttribute('data-snap')
+const settle = (page, ms = 450) => page.waitForTimeout(ms)
+
+// --- touch helpers (CDP) -------------------------------------------------------------------
+const touch = (cdp, type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, i) => ({ x: p.x, y: p.y, id: i + 1 })) })
+const centre = async (locator) => {
+  const b = await locator.boundingBox()
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+}
+
+/** One finger down at `from`, moved to `to` in steps, optionally held there, then lifted. */
+async function drag(page, cdp, from, to, { steps = 14, beforeRelease } = {}) {
+  await touch(cdp, 'touchStart', [from])
+  for (let i = 1; i <= steps; i++) {
+    await touch(cdp, 'touchMove', [{ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }])
+    await page.waitForTimeout(16)
+  }
+  if (beforeRelease) await beforeRelease()
+  await touch(cdp, 'touchEnd', [])
+}
+
+async function pinch(page, cdp, c, from, to, steps = 10) {
+  const pts = (d) => [{ x: c.x - d, y: c.y }, { x: c.x + d, y: c.y }]
+  await touch(cdp, 'touchStart', pts(from))
+  for (let i = 1; i <= steps; i++) {
+    await touch(cdp, 'touchMove', pts(from + ((to - from) * i) / steps))
+    await page.waitForTimeout(16)
+  }
+  await touch(cdp, 'touchEnd', [])
+}
+
+// --- the layout rule -----------------------------------------------------------------------
+const MIN_SHARE = 0.4
+
+/** Everything the "sheet never covers the canvas" rule means, measured from the real DOM. */
+async function canvasClear(page, label, mode = 'bottom') {
+  const r = await page.evaluate(() => {
+    const box = (el) => {
+      if (!el) return null
+      const b = el.getBoundingClientRect()
+      return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }
+    }
+    const q = (s) => document.querySelector(s)
+    const art = box(q('[data-testid=artboard]'))
+    const view = box(q('[data-testid=viewport]'))
+    const sheet = box(q('[data-testid=sheet]'))
+    const bar = box(q('[data-testid=tab-bar]'))
+    const handles = [...document.querySelectorAll('[data-testid^=resize-]')].map(box)
+    // A 3x3 grid over the artboard: every point must land on the artboard, never on the sheet or tab bar.
+    const hits = []
+    for (const fx of [0.1, 0.5, 0.9]) {
+      for (const fy of [0.1, 0.5, 0.9]) {
+        const el = document.elementFromPoint(art.l + art.w * fx, art.t + art.h * fy)
+        hits.push({ onArtboard: !!el?.closest('[data-testid=artboard]'), onSheet: !!el?.closest('[data-testid=sheet],[data-testid=tab-bar]') })
+      }
+    }
+    return { art, view, sheet, bar, handles, hits, scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight, w: innerWidth, h: innerHeight }
+  })
+  const inside = (b, v, eps = 1) => b.l >= v.l - eps && b.r <= v.r + eps && b.t >= v.t - eps && b.b <= v.b + eps
+  const sheetBox = r.sheet
+  const ok = []
+  ok.push(['artboard is inside the canvas region', inside(r.art, r.view)])
+  ok.push(['resize handles are inside the canvas region', r.handles.every((h) => inside(h, r.view))])
+  ok.push(['the whole artboard is hit-testable (nothing on top of it)', r.hits.every((h) => h.onArtboard && !h.onSheet)])
+  if (mode === 'bottom') {
+    ok.push(['sheet starts below the canvas region', sheetBox.t >= r.view.b - 1])
+    const share = r.view.h / (r.view.h + sheetBox.h)
+    ok.push([`canvas keeps >= 40% of the shared height (${(share * 100).toFixed(1)}%)`, share >= MIN_SHARE - 0.002])
+  } else {
+    ok.push(['dock starts right of the canvas region', sheetBox.l >= r.view.r - 1])
+    const share = r.view.w / (r.view.w + sheetBox.w + (r.bar?.w ?? 0))
+    ok.push([`canvas keeps >= 40% of the shared width (${(share * 100).toFixed(1)}%)`, share >= MIN_SHARE - 0.002])
+  }
+  ok.push(['no page scrolling or overflow', r.scrollW <= r.w && r.scrollH <= r.h])
+  const bad = ok.filter(([, v]) => !v).map(([n]) => n)
+  check(`canvas is clear: ${label}`, bad.length === 0, bad.join('; ') || `artboard ${Math.round(r.art.w)}x${Math.round(r.art.h)}, sheet ${Math.round(sheetBox.h)}px`)
+  return r
+}
+
+// =============================================================================================
+// 1. Default state at a typical phone
+// =============================================================================================
+console.log('\n# default state, iPhone-sized (390x844)')
+let app = await open(390, 844)
+let { page, cdp } = app
+check('mobile layout is used', (await page.getByTestId('mobile-app').getAttribute('data-layout')) === 'bottom')
+check('the desktop sidebars are not rendered', (await page.getByTestId('sidebar').count()) === 0 && (await page.getByTestId('right-sidebar').count()) === 0)
+check('four tabs', (await page.getByRole('tab').count()) === 4)
+check('Colors is open by default, sheet at half', (await page.getByRole('tab', { name: 'Colors' }).getAttribute('aria-selected')) === 'true' && (await snapOf(page)) === 'half')
+check('colour rows are listed', (await page.getByTestId('m-layer-row').count()) === 3)
+check('tab indicators', JSON.stringify(await Promise.all(['colors', 'effects', 'canvas', 'export'].map((t) => page.getByTestId(`tab-summary-${t}`).textContent()))) === JSON.stringify(['3 colours', '3 on', '1600×1000', 'PNG 1×']))
+check('floating icons: undo, redo, hide interface, more', (await Promise.all(['Undo', 'Redo', 'Hide interface', 'More'].map((n) => page.getByRole('button', { name: n }).count()))).every((c) => c === 1))
+check('undo and redo start disabled', (await page.getByRole('button', { name: 'Undo' }).isDisabled()) && (await page.getByRole('button', { name: 'Redo' }).isDisabled()))
+await canvasClear(page, 'default state')
+await page.screenshot({ path: path.join(OUT_DIR, 'default.png') })
+
+// =============================================================================================
+// 2. Tabs and sheet states
+// =============================================================================================
+console.log('\n# tabs and sheet states')
+await page.getByRole('tab', { name: 'Effects' }).tap()
+await settle(page)
+check('Effects tab lists the stack', (await page.getByTestId('m-effect-row').count()) === 3 && (await page.getByRole('tab', { name: 'Effects' }).getAttribute('aria-selected')) === 'true')
+await page.getByRole('tab', { name: 'Canvas' }).tap()
+await settle(page)
+check('Canvas tab shows size controls', (await page.getByTestId('size-preset').isVisible()) && (await page.getByRole('textbox', { name: 'Width' }).isVisible()))
+await page.getByRole('tab', { name: 'Export' }).tap()
+await settle(page)
+check('Export tab shows the download button', await page.getByTestId('download').isVisible())
+
+await page.getByRole('tab', { name: 'Colors' }).tap()
+await settle(page)
+await page.getByTestId('sheet-handle').tap()
+await settle(page)
+check('tapping the handle grows the sheet to tall', (await snapOf(page)) === 'tall')
+await canvasClear(page, 'tall sheet')
+await page.getByTestId('sheet-handle').tap()
+await settle(page)
+check('tapping it again returns to half', (await snapOf(page)) === 'half')
+await page.getByRole('tab', { name: 'Colors' }).tap()
+await settle(page)
+check('tapping the open tab collapses the sheet', (await snapOf(page)) === 'closed')
+const closed = await canvasClear(page, 'sheet closed')
+check('with the sheet closed the canvas gets the whole area', closed.sheet.h === 0 && closed.view.h > 700)
+await page.getByRole('tab', { name: 'Colors' }).tap()
+await settle(page)
+check('tapping it again reopens the sheet', (await snapOf(page)) === 'half')
+
+// =============================================================================================
+// 3. Dragging the sheet handle
+// =============================================================================================
+console.log('\n# sheet handle drag')
+{
+  const h = await centre(page.getByTestId('sheet-handle'))
+  let midHeights = []
+  await drag(page, cdp, h, { x: h.x, y: h.y - 170 }, { beforeRelease: async () => midHeights.push((await page.getByTestId('sheet').boundingBox()).height) })
+  await settle(page)
+  check('the sheet follows the finger while dragging', midHeights[0] > 308 - 1, `height mid-drag ${midHeights[0]}`)
+  check('dragging up snaps to tall', (await snapOf(page)) === 'tall')
+
+  const h2 = await centre(page.getByTestId('sheet-handle'))
+  let overshoot = 0
+  await drag(page, cdp, h2, { x: h2.x, y: h2.y - 600 }, { steps: 8, beforeRelease: async () => (overshoot = (await page.getByTestId('sheet').boundingBox()).height) })
+  const clampedState = await page.getByTestId('sheet').boundingBox()
+  await settle(page)
+  check('pulling far past the limit cannot make the sheet taller than the cap', overshoot <= Math.floor(((844 - 64) * 60) / 100) + 1, `height ${overshoot}`)
+  void clampedState
+
+  // Mid-drag at the limit the canvas still has its share.
+  await page.getByTestId('sheet-handle').tap()
+  await settle(page)
+  const h3 = await centre(page.getByTestId('sheet-handle'))
+  await drag(page, cdp, h3, { x: h3.x, y: h3.y + 250 })
+  await settle(page)
+  check('dragging down far collapses the sheet', (await snapOf(page)) === 'closed')
+  await page.getByRole('tab', { name: 'Colors' }).tap()
+  await settle(page)
+  await canvasClear(page, 'after dragging back open')
+}
+
+// =============================================================================================
+// 4. Detail panes
+// =============================================================================================
+console.log('\n# colour detail pane')
+{
+  const layerIds = (await settings(page)).layers.map((l) => l.id)
+  await page.getByTestId('m-layer-row').first().getByTestId('row-open').tap()
+  await settle(page)
+  const header = page.getByTestId('pane-header').last()
+  const displayed = (await settings(page)).layers.at(-1) // the top row is the last stored layer
+  check('tapping a row opens its detail with a back arrow', (await page.getByTestId('pane-back').count()) === 1 && (await header.textContent()).toLowerCase().includes(displayed.hex.toLowerCase()))
+  check('the detail shows that colour\'s sliders', (await page.getByRole('slider', { name: 'Feather' }).isVisible()) && (await page.getByRole('slider', { name: 'Opacity' }).isVisible()))
+  await canvasClear(page, 'colour detail at half')
+  await page.getByRole('slider', { name: 'Position X' }).focus()
+  const before = (await settings(page)).layers.find((l) => l.id === displayed.id).x
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  const after = (await settings(page)).layers.find((l) => l.id === displayed.id).x
+  check('a slider in the detail edits that colour', after > before, `${before} -> ${after}`)
+  // The colour picker expands inside the sheet; a floating popover would cover the gradient being edited.
+  await page.getByRole('button', { name: 'Colour colour' }).tap()
+  await settle(page, 300)
+  const picker = page.getByTestId('inline-color-picker')
+  const pb = await picker.boundingBox()
+  const sb = await page.getByTestId('sheet').boundingBox()
+  check('the colour picker opens inside the sheet', (await picker.isVisible()) && pb.y >= sb.y && pb.y + pb.height <= sb.y + sb.height + 1, `picker ${Math.round(pb.y)}-${Math.round(pb.y + pb.height)}, sheet ${Math.round(sb.y)}-${Math.round(sb.y + sb.height)}`)
+  check('opening the picker keeps its swatch reachable (it is not scrolled under the header)', await page.getByRole('button', { name: 'Colour colour' }).evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el
+  }))
+  check('no popover floats over the canvas', (await page.locator('[data-slot=popover-content]').count()) === 0)
+  await canvasClear(page, 'colour picker open')
+  const hexBefore = (await settings(page)).layers.find((l) => l.id === displayed.id).hex
+  const sat = await page.locator('.react-colorful__saturation').boundingBox()
+  await drag(page, cdp, { x: sat.x + sat.width * 0.8, y: sat.y + sat.height * 0.2 }, { x: sat.x + sat.width * 0.2, y: sat.y + sat.height * 0.8 }, { steps: 8 })
+  check('dragging in the picker with a finger changes the colour', (await settings(page)).layers.find((l) => l.id === displayed.id).hex !== hexBefore)
+  await settle(page, 500) // a tap right after a scripted touch drag is swallowed by Chromium
+  await page.getByRole('button', { name: 'Colour colour' }).tap()
+  check('tapping the swatch again folds the picker away', (await page.getByTestId('inline-color-picker').count()) === 0)
+  await page.getByTestId('sheet-handle').tap()
+  await settle(page)
+  await canvasClear(page, 'colour detail at tall')
+  await page.getByRole('button', { name: 'Back' }).tap()
+  await settle(page)
+  check('the back arrow returns to the overview', (await page.getByTestId('pane').count()) === 0 && (await page.getByTestId('m-layer-row').count()) === 3)
+  void layerIds
+
+  // Tapping a colour handle on the canvas switches an open detail pane to that colour.
+  await page.getByTestId('m-layer-row').first().getByTestId('row-open').tap()
+  await settle(page)
+  const other = (await settings(page)).layers[0]
+  await page.getByRole('button', { name: `Move colour ${other.hex}` }).tap()
+  await settle(page)
+  check('tapping another colour handle switches the open pane', (await page.getByTestId('pane-header').last().textContent()).toLowerCase().includes(other.hex.toLowerCase()))
+  await page.getByRole('button', { name: 'Back' }).tap()
+  await settle(page)
+  check('the selected colour row is highlighted in the overview', (await page.locator('[data-testid=m-layer-row][data-selected=true]').count()) === 1)
+
+  // Duplicate, delete, add, undo.
+  await page.getByTestId('add-colour').tap()
+  await settle(page)
+  check('Add colour opens the new colour', (await settings(page)).layers.length === 4 && (await page.getByTestId('pane').count()) === 1)
+  check('the Colors indicator counts it', (await page.getByTestId('tab-summary-colors').textContent()) === '4 colours')
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  await settle(page)
+  check('undoing the new colour closes the pane that showed it', (await settings(page)).layers.length === 3 && (await page.getByTestId('pane').count()) === 0)
+  await page.getByRole('button', { name: 'Redo' }).tap()
+  await page.getByRole('button', { name: 'Back' }).tap().catch(() => {})
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  await settle(page)
+
+  await page.getByTestId('m-layer-row').first().getByTestId('row-open').tap()
+  await settle(page)
+  await page.getByRole('button', { name: 'Delete colour' }).tap()
+  await settle(page)
+  check('deleting from the detail goes back and removes the colour', (await settings(page)).layers.length === 2 && (await page.getByTestId('pane').count()) === 0)
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  await settle(page)
+  check('undo brings it back', (await settings(page)).layers.length === 3)
+}
+
+console.log('\n# effects: detail, add flow, toggles')
+{
+  await page.getByRole('tab', { name: 'Effects' }).tap()
+  await settle(page)
+  await page.getByTestId('m-effect-row').nth(1).getByTestId('row-open').tap()
+  await settle(page)
+  check('tapping an effect opens its sliders', (await page.getByRole('slider', { name: 'Intensity' }).isVisible()) && (await page.getByTestId('pane-header').last().textContent()).includes('Glow'))
+  await canvasClear(page, 'effect detail')
+  await page.getByRole('button', { name: 'Back' }).tap()
+  await settle(page)
+
+  await page.getByTestId('add-effect').tap()
+  await settle(page)
+  check('Add effect lists every effect kind', (await page.getByTestId('effect-kinds').locator('button').count()) === 11)
+  await canvasClear(page, 'add-effect pane')
+  await page.getByRole('button', { name: 'Lens distortion' }).tap()
+  await settle(page)
+  const lens = (await settings(page)).effects.at(-1)
+  check('picking one adds it and opens its controls', lens.kind === 'lens' && (await page.getByRole('slider', { name: 'Distortion' }).isVisible()))
+  await page.getByRole('button', { name: 'Back' }).tap()
+  await settle(page)
+  check('the new effect is in the list and counted', (await page.getByTestId('m-effect-row').count()) === 4 && (await page.getByTestId('tab-summary-effects').textContent()) === '4 on')
+
+  await page.getByRole('switch', { name: 'Enable Lens distortion' }).tap()
+  check('the row switch disables an effect', (await settings(page)).effects.at(-1).enabled === false && (await page.getByTestId('tab-summary-effects').textContent()) === '3/4 on')
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  check('undo from the floating icon reverts it', (await settings(page)).effects.at(-1).enabled === true)
+  await page.getByRole('button', { name: 'Redo' }).tap()
+  check('redo re-applies it', (await settings(page)).effects.at(-1).enabled === false)
+
+  await page.getByTestId('m-effect-row').last().getByTestId('row-open').tap()
+  await settle(page)
+  await page.getByRole('button', { name: 'Duplicate Lens distortion 1' }).or(page.getByRole('button', { name: 'Duplicate Lens distortion' })).first().tap()
+  check('duplicating from the detail adds another', (await settings(page)).effects.filter((e) => e.kind === 'lens').length === 2)
+  await page.getByRole('button', { name: /^Delete Lens distortion/ }).first().tap()
+  await settle(page)
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  await page.getByRole('button', { name: 'Undo' }).tap()
+  await settle(page)
+  check('undoing past the additions leaves the original stack', JSON.stringify((await settings(page)).effects.map((e) => e.kind)) === JSON.stringify(['warp2d', 'glow', 'grain']))
+}
+
+// =============================================================================================
+// 5. Touch drag-to-reorder (CDP touch events)
+// =============================================================================================
+console.log('\n# touch reorder')
+{
+  await page.getByRole('tab', { name: 'Colors' }).tap()
+  await settle(page)
+  const ids0 = (await settings(page)).layers.map((l) => l.id)
+  const grips = page.getByTestId('m-layer-row').getByTestId('row-grip')
+  const g0 = await centre(grips.nth(0))
+  const g2 = await centre(grips.nth(2))
+  await drag(page, cdp, g0, { x: g0.x, y: g2.y + 30 })
+  await settle(page, 300)
+  const ids1 = (await settings(page)).layers.map((l) => l.id)
+  const movedTop = ids0.at(-1)
+  check('dragging the top colour to the bottom with a finger reorders the layers', JSON.stringify(ids1) === JSON.stringify([movedTop, ...ids0.filter((i) => i !== movedTop)]), `${ids0} -> ${ids1}`)
+  check('the list on screen matches the new order', JSON.stringify(await page.getByTestId('m-layer-row').locator('span.font-mono').evaluateAll((els) => els.map((e) => e.textContent.toLowerCase()).filter((t) => t.startsWith('#')))) === JSON.stringify((await settings(page)).layers.map((l) => l.hex.toLowerCase()).reverse()))
+
+  // A short wiggle that does not reach a neighbour changes nothing.
+  const g1 = await centre(grips.nth(1))
+  await drag(page, cdp, g1, { x: g1.x, y: g1.y + 8 })
+  check('a tiny drag changes nothing', JSON.stringify((await settings(page)).layers.map((l) => l.id)) === JSON.stringify(ids1))
+
+  // Moving a row up.
+  const ids2 = ids1.slice()
+  const gl = await centre(grips.nth(2))
+  const gt = await centre(grips.nth(0))
+  await drag(page, cdp, gl, { x: gl.x, y: gt.y - 20 })
+  await settle(page, 300)
+  const ids3 = (await settings(page)).layers.map((l) => l.id)
+  check('dragging the bottom colour to the top moves it up', JSON.stringify(ids3) === JSON.stringify([...ids2.slice(1), ids2[0]]), `${ids2} -> ${ids3}`)
+
+  // Keyboard parity with the desktop list.
+  await grips.nth(0).focus()
+  const kb0 = (await settings(page)).layers.map((l) => l.id)
+  await page.keyboard.press('ArrowDown')
+  const kb1 = (await settings(page)).layers.map((l) => l.id)
+  check('arrow keys on the grip reorder too', kb1[kb1.length - 2] === kb0.at(-1), `${kb0} -> ${kb1}`)
+
+  await page.getByRole('tab', { name: 'Effects' }).tap()
+  await settle(page)
+  const snapBefore = await snapOf(page)
+  const egrips = page.getByTestId('m-effect-row').getByTestId('row-grip')
+  const e0 = await centre(egrips.nth(0))
+  const e2 = await centre(egrips.nth(2))
+  await drag(page, cdp, e0, { x: e0.x, y: e2.y + 30 })
+  await settle(page, 300)
+  check('dragging an effect with a finger reorders the stack', JSON.stringify((await settings(page)).effects.map((e) => e.kind)) === JSON.stringify(['glow', 'grain', 'warp2d']), JSON.stringify((await settings(page)).effects.map((e) => e.kind)))
+  check('the sheet did not change size while dragging a row', (await snapOf(page)) === snapBefore)
+}
+
+// =============================================================================================
+// 6. Canvas: pinch, pan, double tap
+// =============================================================================================
+console.log('\n# canvas gestures')
+{
+  await page.getByRole('tab', { name: 'Effects' }).tap() // collapse so the gesture area is big
+  await settle(page)
+  const art = () => page.getByTestId('artboard').boundingBox()
+  const a0 = await art()
+  const view = await page.getByTestId('viewport').boundingBox()
+  const c = { x: view.x + view.width / 2, y: view.y + view.height / 2 }
+  await pinch(page, cdp, c, 30, 110)
+  const a1 = await art()
+  check('pinching out zooms the artboard', a1.width > a0.width * 2, `${Math.round(a0.width)} -> ${Math.round(a1.width)}`)
+  await pinch(page, cdp, c, 110, 40)
+  const a2 = await art()
+  check('pinching in zooms back out', a2.width < a1.width * 0.6)
+  await pinch(page, cdp, c, 30, 110)
+  const before = await art()
+  await drag(page, cdp, c, { x: c.x + 60, y: c.y + 20 })
+  const panned = await art()
+  check('one finger pans a zoomed canvas', Math.abs(panned.x - before.x - 60) < 3 && Math.abs(panned.y - before.y - 20) < 3, `dx ${Math.round(panned.x - before.x)}, dy ${Math.round(panned.y - before.y)}`)
+  await page.touchscreen.tap(c.x, c.y)
+  await page.waitForTimeout(90)
+  await page.touchscreen.tap(c.x, c.y)
+  await settle(page, 200)
+  const reset = await art()
+  check('double tap fits the artboard again', Math.abs(reset.width - a0.width) < 2 && Math.abs(reset.x - a0.x) < 2, `${Math.round(reset.width)} vs ${Math.round(a0.width)}`)
+  const sizeBefore = await settings(page)
+  await drag(page, cdp, c, { x: c.x + 50, y: c.y })
+  check('a one-finger drag on a fitted canvas does nothing', Math.abs((await art()).x - a0.x) < 1 && JSON.stringify(await settings(page)) === JSON.stringify(sizeBefore))
+  check('no zoom buttons on touch', (await page.getByRole('button', { name: 'Zoom in' }).count()) === 0)
+
+  // Resize the artboard by dragging a corner handle with a finger.
+  const handle = await centre(page.getByTestId('resize-se'))
+  const w0 = (await settings(page)).width
+  await drag(page, cdp, handle, { x: handle.x - 40, y: handle.y }, { steps: 8 })
+  await settle(page, 300)
+  check('a corner handle resizes the canvas by touch', (await settings(page)).width < w0, `${w0} -> ${(await settings(page)).width}`)
+  await page.getByRole('button', { name: 'Undo' }).tap()
+}
+
+// =============================================================================================
+// 7. Hide interface
+// =============================================================================================
+console.log('\n# hide interface')
+{
+  await page.getByRole('tab', { name: 'Colors' }).tap()
+  await settle(page)
+  const artShown = await page.getByTestId('artboard').boundingBox()
+  await page.getByRole('button', { name: 'Hide interface' }).tap()
+  await settle(page)
+  check('hiding removes the tab bar and sheet', (await page.getByTestId('tab-bar').count()) === 0 && (await page.getByTestId('sheet').boundingBox()).height === 0)
+  check('hiding removes the colour handles and resize corners', (await page.getByTestId('color-handle').count()) === 0 && (await page.locator('[data-testid^=resize-]').count()) === 0)
+  check('only "Show interface" is left floating', (await page.getByTestId('floating-controls').getByRole('button').count()) === 1 && (await page.getByRole('button', { name: 'Show interface' }).count()) === 1)
+  const artHidden = await page.getByTestId('artboard').boundingBox()
+  const viewHidden = await page.getByTestId('viewport').boundingBox()
+  // The 1600x1000 artboard is width-limited on a portrait phone, so it can only grow a little; what changes is that it is
+  // centred on the whole screen and the canvas region is no longer shared with anything.
+  check('the canvas region takes the whole screen and the artboard is centred in it', viewHidden.height >= 844 - 1 && artHidden.width >= artShown.width && Math.abs(artHidden.y + artHidden.height / 2 - (viewHidden.y + viewHidden.height / 2)) < 2, `${Math.round(artShown.width)}x${Math.round(artShown.height)} -> ${Math.round(artHidden.width)}x${Math.round(artHidden.height)} in ${Math.round(viewHidden.height)}px`)
+  await page.screenshot({ path: path.join(OUT_DIR, 'hidden.png') })
+  await page.getByRole('button', { name: 'Show interface' }).tap()
+  await settle(page)
+  check('showing restores everything', (await page.getByTestId('tab-bar').count()) === 1 && (await page.getByTestId('color-handle').count()) === 3 && (await page.locator('[data-testid^=resize-]').count()) === 8)
+  await canvasClear(page, 'after showing the interface again')
+}
+
+// =============================================================================================
+// 8. The "more" drawer
+// =============================================================================================
+console.log('\n# more drawer')
+{
+  await page.getByRole('button', { name: 'More' }).tap()
+  await settle(page, 600)
+  const drawer = page.getByTestId('menu-drawer')
+  const box = await drawer.boundingBox()
+  check('the drawer opens from the right', await drawer.isVisible() && box.x + box.width >= 389)
+  check('it is capped at 75% of the width so the gradient stays visible', box.width <= 390 * 0.75 + 1, `${Math.round(box.width)}px`)
+  const art = await page.getByTestId('artboard').boundingBox()
+  check('part of the artboard stays visible beside it', box.x - art.x > 60, `${Math.round(box.x - art.x)}px visible`)
+  await page.screenshot({ path: path.join(OUT_DIR, 'menu.png') })
+
+  const colours0 = (await settings(page)).layers.map((l) => l.hex).join()
+  await page.getByTestId('menu-presets').getByRole('button', { name: 'Aurora Glass' }).tap()
+  await settle(page)
+  const afterPreset = await settings(page)
+  check('a preset applies and keeps the drawer open', afterPreset.layers.map((l) => l.hex).join() !== colours0 && (await drawer.isVisible()))
+  check('a preset keeps the canvas size', afterPreset.width === 1600 && afterPreset.height === 1000)
+  await page.getByTestId('menu-randomise').tap()
+  await settle(page, 200)
+  check('randomise changes the colours', (await settings(page)).layers.map((l) => l.hex).join() !== afterPreset.layers.map((l) => l.hex).join())
+
+  const switchEl = page.getByRole('switch', { name: 'Show canvas handles' })
+  await switchEl.tap()
+  check('the handles switch hides the canvas handles', (await page.getByTestId('color-handle').count()) === 0)
+  await switchEl.tap()
+
+  // Preview quality select inside the drawer.
+  await page.getByRole('combobox', { name: 'Preview quality' }).tap()
+  await page.getByRole('option', { name: 'Medium' }).tap()
+  await settle(page, 200)
+  check('preview quality can be changed', (await page.evaluate(() => window.__gt.store.getState().prefs.quality)) === 'medium')
+  check('the backend badge is shown', (await page.getByTestId('backend-badge').textContent()).length > 1)
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('menu-save').tap()])
+  const file = path.join(OUT_DIR, 'settings.json')
+  await dl.saveAs(file)
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+  check('Save settings downloads the document as JSON', dl.suggestedFilename() === 'gradient-settings.json' && saved.version === 2)
+  await page.waitForSelector('[data-testid=menu-drawer]', { state: 'detached', timeout: 3000 }).then(
+    () => check('and closes the drawer', true),
+    () => check('and closes the drawer', false),
+  )
+
+  await page.getByRole('button', { name: 'More' }).tap()
+  await settle(page, 600)
+  const custom = { ...saved, background: { ...saved.background, hex: '#123456' } }
+  await page.getByTestId('json-file-input').setInputFiles({ name: 'mine.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(custom)) })
+  await settle(page, 500)
+  check('Load settings applies the file', (await settings(page)).background.hex.toLowerCase() === '#123456')
+
+  await page.getByRole('button', { name: 'More' }).tap()
+  await settle(page, 600)
+  await page.getByTestId('menu-reset').tap()
+  await settle(page, 500)
+  const reset = await settings(page)
+  check('Reset restores the default document', reset.layers.length === 3 && reset.background.hex.toLowerCase() !== '#123456' && (await page.getByTestId('menu-drawer').count()) === 0)
+
+  await page.getByRole('button', { name: 'More' }).tap()
+  await settle(page, 600)
+  await page.getByRole('button', { name: 'Close menu' }).tap()
+  await settle(page, 500)
+  check('the close button dismisses the drawer', (await page.getByTestId('menu-drawer').count()) === 0)
+  await page.getByRole('button', { name: 'More' }).tap()
+  await settle(page, 600)
+  await page.keyboard.press('Escape')
+  await settle(page, 500)
+  check('Escape dismisses it too', (await page.getByTestId('menu-drawer').count()) === 0)
+  await page.getByRole('button', { name: 'Undo' }).tap()
+}
+
+// =============================================================================================
+// 9. Export from the Export tab
+// =============================================================================================
+console.log('\n# export')
+{
+  await page.getByRole('tab', { name: 'Export' }).tap()
+  await settle(page)
+  check('the Export indicator follows the settings', (await page.getByTestId('tab-summary-export').textContent()) === 'PNG 1×')
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.getByTestId('download').tap()])
+  const file = path.join(OUT_DIR, 'mobile-export.png')
+  await dl.saveAs(file)
+  const meta = await sharp(file).metadata()
+  check('a real PNG downloads at the document size', meta.format === 'png' && meta.width === 1600 && meta.height === 1000, `${meta.format} ${meta.width}x${meta.height}`)
+  await page.getByRole('button', { name: '2×' }).first().tap().catch(() => {})
+  check('changing the scale updates the Export indicator', (await page.getByTestId('tab-summary-export').textContent()) === 'PNG 2×')
+  await page.getByRole('tab', { name: 'Canvas' }).tap()
+  await settle(page)
+  await canvasClear(page, 'canvas tab')
+  await page.getByRole('tab', { name: 'Export' }).tap()
+  await settle(page)
+  await canvasClear(page, 'export tab (tall content, scrolls inside the sheet)')
+  const scrolls = await page.getByTestId('pane-root').evaluate((el) => el.scrollHeight > el.clientHeight)
+  check('long content scrolls inside the sheet instead of growing it', scrolls)
+}
+
+// =============================================================================================
+// 10. On-screen keyboard (emulated by shrinking the viewport while a field has focus)
+// =============================================================================================
+console.log('\n# on-screen keyboard')
+{
+  await page.getByRole('tab', { name: 'Colors' }).tap()
+  await settle(page)
+  await page.getByTestId('m-layer-row').first().getByTestId('row-open').tap()
+  await settle(page)
+  await page.getByLabel('Colour hex value').tap()
+  await page.setViewportSize({ width: 390, height: 520 })
+  await settle(page, 600)
+  check('the tab bar steps aside while typing', (await page.getByTestId('tab-bar').count()) === 0)
+  await canvasClear(page, 'keyboard open (visible height 520)')
+  check('the focused field is still on screen', await page.getByLabel('Colour hex value').evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    return r.top >= 0 && r.bottom <= innerHeight
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.keyboard.press('Escape').catch(() => {})
+  await page.evaluate(() => document.activeElement?.blur())
+  await settle(page, 600)
+  check('everything returns when the keyboard closes', (await page.getByTestId('tab-bar').count()) === 1)
+  await canvasClear(page, 'keyboard closed again')
+}
+
+await app.context.close()
+
+// =============================================================================================
+// 11. The rule at other screen sizes
+// =============================================================================================
+for (const [w, h] of [[360, 640], [768, 1024], [320, 568]]) {
+  console.log(`\n# ${w}x${h}`)
+  app = await open(w, h)
+  page = app.page
+  check(`bottom layout at ${w}px`, (await page.getByTestId('mobile-app').getAttribute('data-layout')) === 'bottom')
+  for (const tab of ['Colors', 'Effects', 'Canvas', 'Export']) {
+    await page.getByRole('tab', { name: tab }).tap()
+    await settle(page, 350)
+    if ((await snapOf(page)) === 'closed') {
+      await page.getByRole('tab', { name: tab }).tap()
+      await settle(page, 350)
+    }
+    await canvasClear(page, `${w}x${h} ${tab} half`)
+    await page.getByTestId('sheet-handle').tap()
+    await settle(page, 350)
+    await canvasClear(page, `${w}x${h} ${tab} tall`)
+    if (tab === 'Colors' || tab === 'Effects') {
+      const row = tab === 'Colors' ? page.getByTestId('m-layer-row') : page.getByTestId('m-effect-row')
+      await row.first().getByTestId('row-open').tap()
+      await settle(page, 350)
+      await canvasClear(page, `${w}x${h} ${tab} detail, tall`)
+      await page.getByRole('button', { name: 'Back' }).tap()
+      await settle(page, 300)
+    }
+    await page.getByTestId('sheet-handle').tap()
+    await settle(page, 300)
+  }
+  await page.screenshot({ path: path.join(OUT_DIR, `size-${w}x${h}.png`) })
+  await app.context.close()
+}
+
+// =============================================================================================
+// 12. Landscape phone: the sheet docks to the side
+// =============================================================================================
+console.log('\n# landscape phone (844x390)')
+app = await open(844, 390)
+page = app.page
+cdp = app.cdp
+check('side layout on a landscape phone', (await page.getByTestId('mobile-app').getAttribute('data-layout')) === 'side')
+check('the tab bar becomes a vertical rail', (await page.getByTestId('tab-bar').getAttribute('aria-orientation')) === 'vertical')
+{
+  const rail = await page.getByTestId('tab-bar').boundingBox()
+  const tabs = await Promise.all(['colors', 'effects', 'canvas', 'export'].map((t) => page.getByTestId(`tab-${t}`).boundingBox()))
+  check('all four tabs fit on screen', tabs.every((b) => b.y >= 0 && b.y + b.height <= 390) && rail.width <= 70)
+}
+await canvasClear(page, 'landscape, Colors', 'side')
+await page.getByTestId('m-layer-row').first().getByTestId('row-open').tap()
+await settle(page)
+await canvasClear(page, 'landscape, colour detail', 'side')
+await page.getByRole('button', { name: 'Back' }).tap()
+for (const tab of ['Effects', 'Canvas', 'Export']) {
+  await page.getByRole('tab', { name: tab }).tap()
+  await settle(page, 350)
+  await canvasClear(page, `landscape, ${tab}`, 'side')
+}
+await page.getByRole('tab', { name: 'Export' }).tap()
+await settle(page, 350)
+check('tapping the open tab closes the dock', (await page.getByTestId('sheet').boundingBox()).width === 0)
+const full = await canvasClear(page, 'landscape, dock closed', 'side')
+check('with the dock closed the canvas takes the rest of the width', full.view.w > 844 * 0.8)
+await page.getByRole('tab', { name: 'Colors' }).tap()
+await settle(page, 350)
+{
+  // Touch reorder works in the dock too.
+  const ids0 = (await settings(page)).layers.map((l) => l.id)
+  const grips = page.getByTestId('m-layer-row').getByTestId('row-grip')
+  const g0 = await centre(grips.nth(0))
+  const g2 = await centre(grips.nth(2))
+  await drag(page, app.cdp, g0, { x: g0.x, y: g2.y + 20 })
+  await settle(page, 300)
+  check('touch reorder works in the side dock', (await settings(page)).layers[0].id === ids0.at(-1))
+}
+await page.screenshot({ path: path.join(OUT_DIR, 'landscape.png') })
+await app.context.close()
+
+// =============================================================================================
+// 13. Desktop is untouched, and narrow desktop windows get the sheet too
+// =============================================================================================
+console.log('\n# desktop and narrow windows')
+{
+  const d = await openApp(browser, backend, { viewport: { width: 1440, height: 900 } })
+  allErrors.push(d.errors)
+  check('a desktop window keeps the sidebars', (await d.page.getByTestId('sidebar').count()) === 1 && (await d.page.getByTestId('mobile-app').count()) === 0)
+  await d.context.close()
+  const e = await openApp(browser, backend, { viewport: { width: 1024, height: 768 } })
+  allErrors.push(e.errors)
+  check('1024px is still the desktop layout', (await e.page.getByTestId('sidebar').count()) === 1)
+  await e.context.close()
+  const n = await openApp(browser, backend, { viewport: { width: 900, height: 700 } })
+  allErrors.push(n.errors)
+  await n.page.waitForSelector('[data-testid=mobile-app]', { timeout: 20_000 })
+  check('a narrow desktop window (mouse) gets the bottom sheet layout', (await n.page.getByTestId('mobile-app').getAttribute('data-layout')) === 'bottom')
+  await n.page.waitForSelector('[data-testid=artboard] canvas')
+  await canvasClear(n.page, 'narrow desktop window')
+  const rowBtn = n.page.getByTestId('m-layer-row').first().getByTestId('row-open')
+  await rowBtn.click()
+  check('it works with a mouse too', (await n.page.getByTestId('pane').count()) === 1)
+  await n.context.close()
+}
+
+check('no console errors', allErrors.flat().length === 0, allErrors.flat().slice(0, 2).join(' | '))
+console.log(`\nScreenshots and downloads in ${OUT_DIR}`)
+await browser.close()
+process.exit(finish())

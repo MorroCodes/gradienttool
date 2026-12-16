@@ -11,6 +11,7 @@
  *   - an updated service worker shows an update prompt and only takes over when the user asks
  *   - the hot-linked Fontshare font is cached at runtime (tested against a local stand-in for Fontshare,
  *     see below) and is still there offline
+ *   - the phone layout (a lazily loaded chunk) loads and works offline
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -103,7 +104,7 @@ const precached = await page.evaluate(async () => {
   for (const n of names) if (/precache/.test(n)) urls.push(...(await (await caches.open(n)).keys()).map((r) => new URL(r.url).pathname))
   return urls
 })
-check('precache holds the app shell, renderer chunk and AVIF WASM', ['/index.html', 'Scene-', 'avif_enc-', '.wasm', 'avif.worker'].every((part) => precached.some((u) => u.includes(part))), `${precached.length} entries`)
+check('precache holds the app shell, renderer chunk, phone layout and AVIF WASM', ['/index.html', 'Scene-', 'MobileApp-', 'avif_enc-', '.wasm', 'avif.worker'].every((part) => precached.some((u) => u.includes(part))), `${precached.length} entries`)
 
 const generalSansLoaded = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'General Sans' && f.status === 'loaded'))
 await page.waitForFunction(() => [...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'General Sans' && f.status === 'loaded'), null, { timeout: 15_000 })
@@ -176,6 +177,28 @@ await page.getByTestId('sidebar').waitFor()
 check('pressing Reload activates the new version', await page.evaluate(() => window.__beforeUpdate !== true))
 check('the new worker is in control after reloading', (await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)) === scriptBefore)
 check('the user\'s document survived the update', await page.evaluate(() => JSON.parse(localStorage.getItem('gradienttool:doc:v1') ?? '{}').effects?.some((e) => e.kind === 'dither')))
+
+// ---- the phone layout is a lazy chunk: it must work offline too -------------------------------
+{
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
+  const p = await phone.newPage()
+  await p.goto(origin)
+  await p.getByText('Ready to work offline').waitFor({ timeout: 60_000 })
+  await p.getByTestId('mobile-app').waitFor()
+  await p.evaluate(async () => (await navigator.serviceWorker.ready) && true)
+  await phone.setOffline(true)
+  await p.reload()
+  await p.getByTestId('mobile-app').waitFor({ timeout: 30_000 })
+  await p.getByTestId('artboard').waitFor()
+  check('the phone layout loads with the network off', await p.getByTestId('tab-bar').isVisible())
+  await p.getByTestId('m-layer-row').first().getByTestId('row-open').tap()
+  check('the phone UI is usable offline', await p.getByRole('slider', { name: 'Feather' }).isVisible())
+  await p.getByRole('button', { name: 'Back' }).tap()
+  await p.getByRole('button', { name: 'More' }).tap()
+  await p.getByTestId('offline-badge').waitFor({ timeout: 5000 })
+  check('the menu shows the offline badge', true)
+  await phone.close()
+}
 
 await browser.close()
 server.close()

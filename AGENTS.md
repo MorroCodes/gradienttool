@@ -34,8 +34,13 @@ src/gl/        engine.ts (pass graph from the effect stack), nodes/* (TSL shader
                tsl.ts (loosely-typed TSL facade), quality.ts + benchmark.ts (preview resolution), renderer.ts, Scene.tsx (R3F canvas)
 src/export/    encode.ts, avif.ts + avif.worker.ts + avifClient.ts (AVIF via WASM worker), raster.ts (offscreen render + readback),
                exportImage.ts (exportImage / exportSvg orchestration), svg.ts, size.ts
-src/ui/        Sidebar (Colors, Effects), RightSidebar (Canvas above Export), Workspace (artboard, zoom/pan, resize handles),
-               Toolbar, ColorHandles, EffectsPanel (drag-reorderable stack), bound.tsx (store-bound form fields), sizePresets.ts
+src/ui/        Sidebar (Colors, Effects), RightSidebar (Canvas above Export), Workspace (artboard, zoom/pan/pinch, resize handles),
+               Toolbar, ColorHandles, EffectsPanel (drag-reorderable stack), bound.tsx (store-bound form fields), sizePresets.ts,
+               effectIcons.ts (one icon per effect kind), documentActions.tsx (save/load/share/preset/reset shared by both layouts)
+src/ui/mobile/ the phone layout (lazy chunk): MobileApp (shell), Sheet (editing sheet + pane stack), TabBar, ColorsSheet, EffectsSheet,
+               CanvasExportSheets, MenuDrawer (right drawer), FloatingControls, SortableList (touch reorder); pure + unit-tested:
+               sheetLayout.ts, mobileNav.ts (reducer + tiny zustand store), tabSummaries.ts, reorder.ts
+src/hooks/     useLayoutMode (desktop | bottom | side), useVisibleViewport (on-screen keyboard), useAppShortcuts, useAdaptiveInteraction
 src/components/ui/   shadcn components (generated, a few hand-edited, see below)
 src/pwa.ts           service worker registration + update prompt, install-prompt capture, online status hook
 public/              favicon, icons/ (PWA icons), apple-touch-icon.png (generated, see scripts/icons/)
@@ -59,6 +64,10 @@ These were each learned the hard way. Breaking one usually fails *silently* (wro
 10. **Randomness is seeded.** No `Math.random` in shaders or render state; hashes take `ctx.seed` (+ a per-position salt so repeated glitch/dither/grain effects differ). Needed for reproducible export and later animation.
 11. **Time has a single source: `ctx.time`.** Stills render at `time = 0`. Animation later means looping `engine.render({ time })`; keep it that way.
 12. **Preview vs export use the same engine** (`GradientEngine`); export builds a throwaway instance (`renderPixels`). Don't fork the render path.
+13. **On phones the editing sheet must never cover the canvas.** Visual editing is the point of the tool, so the mobile sheet is an ordinary flex item *under* the workspace (never a fixed overlay) and its height is capped by `sheetHeights()` in `ui/mobile/sheetLayout.ts` so the canvas keeps at least 40% of the shared space. There is no full-height state; long content scrolls inside the sheet. In landscape the sheet docks to the side instead. Don't replace it with an overlaying drawer (Base UI's `Drawer` is one: it is used only for the transient right-hand menu, capped at 75% width). `scripts/verify/mobile.mjs` asserts the rule (`canvasClear`) in every sheet state at every size.
+14. **Two layouts share one set of panels.** `App.tsx` picks `desktop` (>= 1024px wide), `bottom` (narrower: phones, portrait tablets, narrow windows) or `side` (landscape phones) via `hooks/useLayoutMode.ts`. The desktop and mobile shells both render the same `LayerEditor`, `EffectBody`, `CanvasPanel` and `ExportPanel`, so a new effect panel appears in both automatically. `EFFECT_ICONS` (`ui/effectIcons.ts`) is an exhaustive `Record`, so a new effect kind fails the type check until it has an icon.
+15. **Touch drag needs `touch-action: none` to win.** HTML5 drag-and-drop does not fire on phones, so mobile lists use pointer events (`SortableList`) on a grip with `touch-none`. The global `@media (pointer: coarse)` rule that sets `touch-action: manipulation` on buttons lives in `@layer base` **on purpose**: unlayered, it overrides the `touch-none` utility and the browser cancels every drag (`pointercancel`) the moment it moves.
+
 
 ## Conventions and gotchas
 
@@ -86,7 +95,7 @@ These were each learned the hard way. Breaking one usually fails *silently* (wro
 
 ## Status and known gaps
 
-Done: installable, offline-capable PWA, colour layers (5 shapes, 13 blend modes, OKLab/sRGB/linear), ordered repeatable effect stack (warp 2D/3D, fluted glass, glitch, chromatic aberration, glow, vignette, halftone, dithering, grain), draggable artboard + size presets, preview-quality tiers with an automatic benchmark, PNG/JPEG/WebP/SVG export, undo/redo, presets, share links, autosave, migration of older saved documents.
+Done: installable, offline-capable PWA, a phone layout (bottom sheet + tab bar), colour layers (5 shapes, 13 blend modes, OKLab/sRGB/linear), ordered repeatable effect stack (warp 2D/3D, fluted glass, glitch, chromatic aberration, glow, vignette, halftone, dithering, grain), draggable artboard + size presets, preview-quality tiers with an automatic benchmark, PNG/JPEG/WebP/SVG export, undo/redo, presets, share links, autosave, migration of older saved documents.
 
 Things a future agent should know are **unverified or open**:
 
@@ -96,8 +105,8 @@ Things a future agent should know are **unverified or open**:
 - **SVG export is an approximation** by design: 3D warp, fluted glass, glitch, chromatic aberration, halftone, dithering and the swirl warp are dropped and reported. Conic/diamond layers are approximated with wedges/stacked polygons.
 - A warp placed *after* other effects can't show gradient beyond the frame (it mirrors edges); only leading warps are exact.
 - Export is capped at 8192 px per side and 36 MP (`state/types.ts`); there is no tiled rendering.
-- The UI is desktop-only (fixed 340px + 280px side panels); no responsive layout.
+- **The phone layout was verified only in touch-emulated headless Chromium** (`mobile.mjs`: taps, CDP touch drags and pinches, viewport-shrink keyboard emulation). Not tried on real iOS/Android: the feel of the sheet drag, haptics, the real on-screen keyboard (iOS ignores `interactive-widget`; `useVisibleViewport` compensates) and safe-area insets are untested there.
 - No CI yet; `scripts/verify` is run by hand.
-- **PWA**: verified in headless Chromium only (offline reload, exports, update prompt). Not tried on Safari/iOS, on a real installed app, or on a real host. General Sans is only guaranteed offline after a second online visit (see above). The UI is not responsive, so the installed app on a phone is cramped.
+- **PWA**: verified in headless Chromium only (offline reload, exports, update prompt, phone layout offline). Not tried on Safari/iOS, on a real installed app, or on a real host. General Sans is only guaranteed offline after a second online visit (see above).
 
 Ideas not started: animation (time scrubber, keyframes, video export via WebCodecs, all through `time`), per-effect mix/opacity, effect presets, image/text layers, tiled export, self-hosted General Sans.

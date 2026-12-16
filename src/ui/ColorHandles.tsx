@@ -58,7 +58,7 @@ function Handle({ layer, width, height }: { layer: ColorLayer; width: number; he
         data-testid="color-handle"
         aria-label={`Move colour ${layer.hex}`}
         className={cn(
-          'pointer-events-auto absolute size-5 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded-full border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.5),0_2px_6px_rgba(0,0,0,0.5)] outline-none active:cursor-grabbing',
+          'pointer-events-auto absolute size-5 pointer-coarse:before:absolute pointer-coarse:before:-inset-3 pointer-coarse:before:content-[""] -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded-full border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.5),0_2px_6px_rgba(0,0,0,0.5)] outline-none active:cursor-grabbing',
           selected ? 'z-10 scale-125 border-white' : 'border-white/70 hover:scale-110',
         )}
         style={{ backgroundColor: layer.hex }}

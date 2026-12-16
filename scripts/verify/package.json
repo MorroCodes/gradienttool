@@ -6,6 +6,7 @@
   "scripts": {
     "e2e": "node e2e.mjs webgl",
     "e2e:webgpu": "node e2e.mjs webgpu",
+    "mobile": "node mobile.mjs webgl",
     "parity": "node parity.mjs",
     "pwa": "node pwa.mjs"
   },

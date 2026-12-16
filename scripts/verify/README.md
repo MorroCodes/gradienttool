@@ -7,6 +7,7 @@ npm install && npx playwright install chromium
 BASE_URL=http://localhost:<dev-server-port> npm run e2e            # UI, WebGL2 backend
 BASE_URL=http://localhost:<dev-server-port> npm run e2e:webgpu     # same, WebGPU backend
 BASE_URL=http://localhost:<dev-server-port> npm run parity         # render parity + effect-order checks
+BASE_URL=http://localhost:<dev-server-port> npm run mobile         # phone layout (touch emulation): the sheet never covers the canvas, drags, menu, export
 (cd ../.. && npm run build) && npm run pwa                         # offline / PWA checks (serves the production build itself)
 ```
 
