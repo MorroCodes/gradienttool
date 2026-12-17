@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { clampSize } from '@/state/normalize'
 import { selectQuality, useStore } from '@/state/store'
 import { ColorHandles } from './ColorHandles'
+import { TextHandles } from './TextHandles'
 
 // three.js is large; load the renderer after the interface has painted.
 const GradientCanvas = lazy(() => import('@/gl/Scene').then((m) => ({ default: m.GradientCanvas })))
@@ -280,7 +281,12 @@ export function Workspace({ header, overlay, padding = DEFAULT_PADDING, chrome =
               </Suspense>
             )}
           </div>
-          {showHandles && !resizing && <ColorHandles width={cssW} height={cssH} />}
+          {showHandles && !resizing && (
+            <>
+              <ColorHandles width={cssW} height={cssH} />
+              <TextHandles width={cssW} height={cssH} />
+            </>
+          )}
 
           {/* Hidden with the colour handles for a clean view; kept mounted during a drag so pointer capture survives. */}
           {(showHandles || resizing) &&

@@ -7,6 +7,7 @@ import {
   Grid2x2Icon,
   LayersIcon,
   SunIcon,
+  TypeIcon,
   WavesIcon,
   WheatIcon,
   ZapIcon,
@@ -27,4 +28,5 @@ export const EFFECT_ICONS: Record<EffectType, LucideIcon> = {
   halftone: GripIcon,
   dither: Grid2x2Icon,
   grain: WheatIcon,
+  text: TypeIcon,
 }

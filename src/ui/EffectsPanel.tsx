@@ -16,6 +16,7 @@ import {
   GrainPanel,
   HalftonePanel,
   LensPanel,
+  TextPanel,
   VignettePanel,
   Warp2DPanel,
   Warp3DPanel,
@@ -49,6 +50,8 @@ export function EffectBody({ effect }: { effect: Effect }): ReactElement {
       return <DitherPanel effect={effect} />
     case 'grain':
       return <GrainPanel effect={effect} />
+    case 'text':
+      return <TextPanel effect={effect} />
   }
 }
 

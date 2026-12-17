@@ -1,8 +1,8 @@
-import { useRef } from 'react'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 import type { ColorLayer } from '@/state/types'
 import { useResolvedLayer } from './useAnimated'
+import { useHandleDrag } from './useHandleDrag'
 
 interface Props {
   /** On-screen size of the artboard in CSS pixels. */
@@ -50,8 +50,13 @@ function Handle({ layer: stored, width, height }: { layer: ColorLayer; width: nu
   const selected = useStore((s) => s.selectedLayerId === layer.id)
   const select = useStore((s) => s.selectLayer)
   const patchLayer = useStore((s) => s.patchLayer)
-  const setInteracting = useStore((s) => s.setInteracting)
-  const drag = useRef<{ dx: number; dy: number } | null>(null)
+  const handlers = useHandleDrag({
+    width,
+    height,
+    onStart: () => select(layer.id),
+    onDrag: (x, y) => patchLayer(layer.id, { x, y }),
+    onNudge: (dx, dy) => patchLayer(layer.id, { ...(dx ? { x: layer.x + dx } : {}), ...(dy ? { y: layer.y + dy } : {}) }),
+  })
 
   return (
     <div className="absolute" style={{ left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }}>
@@ -65,38 +70,7 @@ function Handle({ layer: stored, width, height }: { layer: ColorLayer; width: nu
           selected ? 'z-10 scale-125 border-white' : 'border-white/70 hover:scale-110',
         )}
         style={{ backgroundColor: layer.hex }}
-        onPointerDown={(e) => {
-          e.stopPropagation()
-          e.currentTarget.setPointerCapture(e.pointerId)
-          select(layer.id)
-          setInteracting(true)
-          const rect = e.currentTarget.parentElement!.getBoundingClientRect()
-          drag.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top }
-        }}
-        onPointerMove={(e) => {
-          if (!drag.current) return
-          const area = e.currentTarget.parentElement!.parentElement!.getBoundingClientRect()
-          const x = (e.clientX - drag.current.dx - area.left) / width
-          const y = (e.clientY - drag.current.dy - area.top) / height
-          patchLayer(layer.id, { x: Math.min(1.25, Math.max(-0.25, x)), y: Math.min(1.25, Math.max(-0.25, y)) })
-        }}
-        onPointerUp={() => {
-          drag.current = null
-          setInteracting(false)
-        }}
-        onPointerCancel={() => {
-          drag.current = null
-          setInteracting(false)
-        }}
-        onKeyDown={(e) => {
-          const step = e.shiftKey ? 0.05 : 0.01
-          const moves: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }
-          const m = moves[e.key]
-          if (!m) return
-          e.preventDefault()
-          // Only the axis that moves: patching the other one would key it too when it is animated.
-          patchLayer(layer.id, { ...(m[0] ? { x: layer.x + m[0] } : {}), ...(m[1] ? { y: layer.y + m[1] } : {}) })
-        }}
+        {...handlers}
       />
     </div>
   )

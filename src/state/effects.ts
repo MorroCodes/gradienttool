@@ -21,6 +21,7 @@ export const EFFECT_LABELS: Record<EffectType, string> = {
   halftone: 'Halftone',
   dither: 'Dithering',
   grain: 'Grain',
+  text: 'Text',
 }
 
 /** One short line per effect, shown in the desktop Add effect modal. Exhaustive like the labels. */
@@ -36,6 +37,7 @@ export const EFFECT_DESCRIPTIONS: Record<EffectType, string> = {
   halftone: 'Mono, colour or CMYK print dots',
   dither: 'Retro limited-colour pixel patterns',
   grain: 'Film-like noise texture',
+  text: 'Type over the image, any font',
 }
 
 /** Display names for a stack; repeated types get a counter ("Glow", "Glow 2"). */

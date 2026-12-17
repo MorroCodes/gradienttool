@@ -4,11 +4,12 @@ A browser tool for building glowing gradients. Live preview runs on **WebGPU** t
 
 ```bash
 npm install
-npm run dev        # Vite prints the URL (usually http://localhost:5173)
+npm run dev        # Vite prints the URL (usually http://localhost:5173); first fetches the text fonts (see "Text and fonts")
 npm run build      # type-check + production build
 npm run typecheck  # types only, fast
 npm test           # unit tests (vitest)
 npm run lint
+npm run fonts      # (re)download the bundled text fonts into public/fonts; dev and build do it automatically
 npm run preview    # after a build: serve the production build (service worker / offline works here, not in dev)
 ```
 
@@ -30,7 +31,20 @@ Blend modes match CSS `mix-blend-mode` (multiply, screen, overlay, dodge, burn, 
 
 **Effects** – a stack you control. Add as many as you like, use the same effect several times, drag them (or use the arrow keys on the grip) to change the order, and switch each one on or off with its checkbox. *Add effect* opens a modal showing every effect with its icon. The eye next to it hides or shows the whole stack at once (handy for comparing against the plain gradient): each effect keeps its own on/off setting, and hidden effects are left out of exports too. Effects are applied from top to bottom, so order changes the result: *Fluted glass → Warp 2D (swirl)* twists the flutes themselves, while *Warp 2D → Fluted glass* leaves them straight over a swirled gradient.
 
-Available: warp 2D (liquid / noise / waves / swirl), warp 3D (tilt, perspective, displaced surface with lighting), lens distortion (barrel / pincushion, adjustable centre and zoom, optionally leaving the outside empty for a globe look), fluted glass, glitch, chromatic aberration, glow, vignette, halftone (mono / colour dots / CMYK), dithering (Bayer 2/4/8, blue noise, white noise) and grain.
+Available: warp 2D (liquid / noise / waves / swirl), warp 3D (tilt, perspective, displaced surface with lighting), lens distortion (barrel / pincushion, adjustable centre and zoom, optionally leaving the outside empty for a globe look), fluted glass, glitch, chromatic aberration, glow, vignette, halftone (mono / colour dots / CMYK), dithering (Bayer 2/4/8, blue noise, white noise), grain and **text** (below).
+
+**Text** is an effect like the others, so it can be placed anywhere in the stack, repeated, reordered and animated: put it above a warp and the warp bends it, below and it stays straight. It has the text itself (several lines are fine), a font, colour, left / centre / right alignment, font size, letter spacing, line height, opacity, a blend mode (the same thirteen as colours) and a position. A **handle on the canvas** (a small *T*) drags the text; it sits at the point the alignment is anchored to, and the selected text shows a dashed outline of its box. Font size is in px on a 1000 px tall canvas (like halftone cells), and every number on it can be keyframed.
+
+### Text and fonts
+
+The font picker is searchable and has four sources:
+
+- **Bundled** – 32 faces from [Fontshare](https://www.fontshare.com) (sans, display, serif, script: Satoshi, General Sans, Cabinet Grotesk, Clash Display, Erode, Gambetta, Boska, Zodiak…), hosted with the app and available offline. Their licence (ITF Free Font License) allows self-hosting but not redistribution, so the files are **not in the repository**: `npm run dev` and `npm run build` download them into `public/fonts/` (git-ignored) with `scripts/fonts/fetch.mjs`, and `npm run fonts` does it on demand. If you are offline when you build, the missing faces fall back to a system font and the picker says so. The list is `src/fonts/bundled.json`.
+- **System** – generic sans-serif, serif and monospace.
+- **Upload font** – any `.ttf`, `.otf`, `.woff` or `.woff2` file. It stays on your device (IndexedDB), is checked by loading it, and is there again after a reload. It is not part of the saved document or a share link, only its name is, so someone opening the link needs the same font.
+- **Installed fonts** – *Use installed fonts* lists the fonts on your computer through the browser's Local Font Access API. That exists in Chrome, Edge and Opera on desktop only (not Firefox, Safari or phones; the button isn't shown elsewhere), asks permission the first time, and remembers it. Nothing is uploaded.
+
+Text is drawn by the browser's own text engine at the exact pixel size of the picture, so it is as crisp as page text and kerning and ligatures are right; what you see is what a 4× export draws (up to the browser's glyph hinting: strokes at very small preview sizes can be a few percent heavier). A document that names a font this browser doesn't have still renders, with a fallback font and a warning on the panel. The preview resolution follows the quality setting, so text is softer in *Low* than in an export.
 
 Warps at the very top of the stack move the gradient's own coordinates, so they stay perfectly sharp. A warp placed after another effect resamples the image produced so far (edges mirror), which is what lets it distort things like glass.
 
@@ -59,7 +73,7 @@ Warps at the very top of the stack move the gradient's own coordinates, so they 
   - *GIF* has its own size (0.25×, 0.5×, 1×; at most 1920×1080) and frame rate (10 to 30), up to 1000 frames, and loops forever. A GIF has 256 colours per frame, so a smooth gradient is *dithered* (the checkbox turns it off) to avoid visible bands; the dither pattern is fixed, so it doesn't shimmer from frame to frame. Frame times are rounded so the clip is exactly as long as the timeline. Expect large files: use a smaller size or a lower frame rate, or choose MP4 or WebM.
   - Video and GIF have no transparency here: a transparent background is filled with the background colour (the panel says so). While exporting, a progress bar and **Cancel** replace the button, playback pauses, and the other downloads wait. Nothing in your document changes.
 - *SVG* has its own panel and download button, marked "Partial support", because it can't reproduce everything:
-  - *Vector approximation* uses native gradients, blend modes and filters. Colours, feather, opacity, blend modes, 2D warp, glow, vignette and grain carry over and look close to the render. 3D warp, fluted glass, glitch, chromatic aberration, halftone, dithering and the swirl warp are shader-only and are left out (the panel lists which ones are in your document).
+  - *Vector approximation* uses native gradients, blend modes and filters. Colours, feather, opacity, blend modes, 2D warp, glow, vignette, grain and text carry over and look close to the render. Text is kept as live `<text>` in the font's family, weight and slant, so the SVG looks right wherever that font is installed and falls back to a generic family elsewhere (an SVG can't carry a font). 3D warp, fluted glass, glitch, chromatic aberration, halftone, dithering and the swirl warp are shader-only and are left out (the panel lists which ones are in your document).
   - *Embedded image* wraps a full-resolution PNG in an SVG, at the scale chosen in the image section.
 
 **Also** – settings saved by earlier versions are migrated automatically; undo/redo (`Ctrl+Z`, `Ctrl+Shift+Z`), presets, randomise, save/load settings as JSON, shareable links, autosave.
@@ -71,14 +85,16 @@ Start with [`AGENTS.md`](AGENTS.md) (map, invariants, conventions, known gaps). 
 ```
 src/
   state/    zustand store (settings, history, prefs), defaults/presets, normalisation of untrusted input
+  fonts/    the font registry: bundled faces (fetched from Fontshare), system, uploaded (IndexedDB) and installed fonts, lazy loading
   gl/       engine, TSL shader modules, preview quality tiers, device benchmark
     engine.ts        builds one pass per enabled effect from the stack, renders to the canvas or an offscreen target
-    nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, post (vignette, halftone, dither, grain, output)
+    nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, post (vignette, halftone, dither, grain, output), text (canvas-drawn bitmap blended in a pass)
   export/   raster encoding, SVG generation, export sizing, the frame renderer, video (Mediabunny) and GIF (worker) export
   ui/       sidebars (colours, effect stack, canvas + animation + export), artboard (resize, zoom/pan/pinch, colour handles, hideable for a clean view), toolbar
   ui/timeline/ the desktop timeline: transport, ruler, tracks, keyframes and their inspector (the phone reuses its keyframe and scrub parts)
   ui/mobile/ the phone layout: editing sheet under the canvas, tab bar, touch reordering, scrub strip, right-hand menu
-scripts/verify/   Playwright harness: UI end-to-end, phone layout, offline/PWA and WebGPU/WebGL2 render parity
+scripts/verify/   Playwright harness: UI end-to-end, phone layout, the text effect, offline/PWA and WebGPU/WebGL2 render parity
+scripts/fonts/    fetches the bundled fonts from Fontshare (they are licensed for self-hosting, not for committing)
 ```
 
 Shaders are written in TSL, so the same graph runs on WebGPU and WebGL2; the two backends were compared pixel by pixel and match. Slider values are uniforms: only structural changes (adding a layer, changing a shape or blend mode, adding, removing, enabling or reordering effects of different kinds) rebuild the shader graph, so dragging never recompiles. Swapping two effects of the same kind just swaps their parameters.
@@ -107,7 +123,7 @@ Below 1024px wide (and on any landscape phone) the app switches to a touch layou
 
 ## Offline and installable (PWA)
 
-The app works with no internet connection. It is a static, fully client-side site (see "Architecture"), so a service worker (Workbox, via `vite-plugin-pwa`) saves the whole thing on the device the first time you open it: the interface, the renderer, the AVIF encoder, the video and GIF encoders, the fonts we host and the icons, about 10 MB uncompressed and ~4 MB over the wire. After that you can open it, edit, and export PNG, JPEG, WebP, AVIF, SVG, MP4, WebM and GIF with the network off. Your work is autosaved in the browser as before.
+The app works with no internet connection. It is a static, fully client-side site (see "Architecture"), so a service worker (Workbox, via `vite-plugin-pwa`) saves the whole thing on the device the first time you open it: the interface, the renderer, the AVIF encoder, the video and GIF encoders, the fonts we host and the icons and the bundled text fonts, about 11 MB uncompressed and ~5 MB over the wire. After that you can open it, edit, and export PNG, JPEG, WebP, AVIF, SVG, MP4, WebM and GIF with the network off. Your work is autosaved in the browser as before.
 
 - **Install it**: Chrome/Edge offer an install button in the address bar and an *Install app* item in the toolbar's *Document* menu; on Safari use *Share → Add to Dock / Home Screen*. The toolbar shows an *Offline* badge when you have no connection.
 - **Updates** download quietly in the background. A toast then offers *Reload*; nothing changes until you press it, so an update never interrupts an edit.

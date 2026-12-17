@@ -8,7 +8,9 @@
     "e2e:webgpu": "node e2e.mjs webgpu",
     "mobile": "node mobile.mjs webgl",
     "parity": "node parity.mjs",
-    "pwa": "node pwa.mjs"
+    "pwa": "node pwa.mjs",
+    "text": "node text.mjs webgl",
+    "text:webgpu": "node text.mjs webgpu"
   },
   "dependencies": {
     "playwright": "^1.66.0",

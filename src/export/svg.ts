@@ -1,3 +1,4 @@
+import { svgFont } from '@/fonts/registry'
 import { effectNames, enabledEffects } from '@/state/effects'
 import type { BlendMode, ColorLayer, Settings } from '@/state/types'
 
@@ -18,6 +19,10 @@ const CSS_BLEND: Record<BlendMode, string> = {
 }
 
 const n = (v: number) => Number(v.toFixed(3)).toString()
+const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** `font-family` value for an SVG: the face's family, then a generic one in case the viewer lacks it. */
+const svgFamily = (family: string, generic: string) => (family === generic ? family : `'${family.replace(/'/g, '')}', ${generic}`)
 const smoothstep = (e0: number, e1: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
   return t * t * (3 - 2 * t)
@@ -157,7 +162,7 @@ const hexToRgb = (hex: string) => {
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
 }
 
-const SVG_NATIVE_KINDS = new Set(['warp2d', 'glow', 'vignette', 'grain'])
+const SVG_NATIVE_KINDS = new Set(['warp2d', 'glow', 'vignette', 'grain', 'text'])
 
 /** Enabled effects that native SVG can't reproduce, named as in the effect list (the swirl warp is the one unsupported warp 2D mode). */
 export function droppedByNativeSvg(s: Pick<Settings, 'effects'> & { effectsHidden?: boolean }): string[] {
@@ -255,6 +260,26 @@ export function buildSvg(s: Settings, width: number, height: number): SvgResult 
           `<filter id="${id}" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${n(0.8 / e.size)}" numOctaves="2" seed="${Math.round(s.seed) + i}"/><feColorMatrix type="saturate" values="${e.mono ? 0 : 1}"/></filter>`,
         )
         art = `<g style="isolation:isolate">${art}<rect width="${W}" height="${H}" filter="url(#${id})" opacity="${n(Math.min(1, e.amount * 2.2))}" style="mix-blend-mode:overlay"/></g>`
+        break
+      }
+      case 'text': {
+        if (!e.text.trim()) break
+        // Live text: it needs the font on the machine that opens the SVG (an SVG can't carry one), and falls back to a generic family.
+        const fontPx = e.size * (H / 1000)
+        const step = fontPx * e.lineHeight
+        const lines = e.text.split('\n')
+        const font = svgFont(e.font)
+        const cx = e.x * W
+        const cy = e.y * H
+        const tspans = lines
+          .map((line, k) => (line ? `<tspan x="${n(cx)}" y="${n(cy + (k - (lines.length - 1) / 2) * step)}">${escapeXml(line)}</tspan>` : ''))
+          .join('')
+        const anchor = e.align === 'left' ? 'start' : e.align === 'right' ? 'end' : 'middle'
+        const blend = CSS_BLEND[e.blend]
+        art =
+          `<g style="isolation:isolate">${art}<text xml:space="preserve" font-family="${escapeXml(svgFamily(font.family, font.generic))}" font-size="${n(fontPx)}" font-weight="${font.weight}"` +
+          `${font.italic ? ' font-style="italic"' : ''} letter-spacing="${n(e.letterSpacing * fontPx)}" text-anchor="${anchor}" dominant-baseline="central" fill="${e.hex}" fill-opacity="${n(e.opacity)}"` +
+          `${blend === 'normal' ? '' : ` style="mix-blend-mode:${blend}"`}>${tspans}</text></g>`
         break
       }
       default:

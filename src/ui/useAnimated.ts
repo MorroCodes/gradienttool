@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { evaluateTrack, findTrack, resolveItem, roundToStep } from '@/state/animation'
 import { usePlayback } from '@/state/playback'
 import { useStore } from '@/state/store'
-import type { ColorLayer, TrackTarget } from '@/state/types'
+import type { ColorLayer, Effect, TrackTarget } from '@/state/types'
 
 /**
  * What a control should show: the animated value at the playhead when its property has a clock,
@@ -25,4 +25,12 @@ export function useResolvedLayer(layer: ColorLayer): ColorLayer {
   const own = useMemo(() => tracks.filter((t) => t.target.owner === 'layer' && t.target.id === layer.id), [tracks, layer.id])
   const t = usePlayback((s) => (own.length ? s.playhead : 0))
   return useMemo(() => (own.length ? resolveItem(layer, 'layer', own, t) : layer), [layer, own, t])
+}
+
+/** An effect with its animated fields at the playhead, for what is drawn over the canvas. */
+export function useResolvedEffect<T extends Effect>(effect: T): T {
+  const tracks = useStore((s) => s.settings.timeline.tracks)
+  const own = useMemo(() => tracks.filter((t) => t.target.owner === 'effect' && t.target.id === effect.id), [tracks, effect.id])
+  const t = usePlayback((s) => (own.length ? s.playhead : 0))
+  return useMemo(() => (own.length ? resolveItem(effect, 'effect', own, t) : effect), [effect, own, t])
 }

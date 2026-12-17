@@ -7,7 +7,8 @@ export const isHexValue = (v: unknown): v is string => typeof v === 'string' && 
 /** Numbers and `#rrggbb` colours can be animated; enums, switches and ids can't. */
 export const isAnimatableValue = (v: unknown): v is number | string => (typeof v === 'number' && Number.isFinite(v)) || isHexValue(v)
 
-const IDENTITY_FIELDS = new Set(['id', 'kind'])
+/** `text` and `font` are strings that may look like a colour ("#abcdef"), so they are named here rather than detected. */
+const IDENTITY_FIELDS = new Set(['id', 'kind', 'text', 'font'])
 
 export const isAnimatableField = (field: string, value: unknown): boolean => !IDENTITY_FIELDS.has(field) && isAnimatableValue(value)
 

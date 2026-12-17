@@ -158,6 +158,7 @@ interface State {
   setFps: (fps: number) => void
   moveEffect: (id: string, toIndex: number) => void
   toggleEffectExpanded: (id: string) => void
+  expandEffect: (id: string) => void
   patchBackground: (partial: Partial<Settings['background']>) => void
   setSize: (width: number, height: number) => void
   addLayer: (partial?: Partial<ColorLayer>) => void
@@ -404,6 +405,7 @@ export const useStore = create<State>((set, get) => {
       effects.splice(to, 0, item)
       commit({ ...s, effects }, `movefx:${id}:${Date.now()}`)
     },
+    expandEffect: (id) => set((st) => (st.expandedEffects[id] ? st : { expandedEffects: { ...st.expandedEffects, [id]: true } })),
     toggleEffectExpanded: (id) => set((st) => ({ expandedEffects: { ...st.expandedEffects, [id]: !st.expandedEffects[id] } })),
     patchBackground: (partial) => {
       const s = get().settings

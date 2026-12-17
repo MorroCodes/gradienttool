@@ -47,6 +47,7 @@ export const EFFECT_DEFAULTS: { [K in EffectType]: EffectParams[K] } = {
   halftone: { enabled: true, mode: 'mono', shape: 'circle', size: 9, angle: 45, contrast: 1, mix: 1, invert: false, ink: '#0a0f2e', paper: '#fff4e0' },
   dither: { enabled: true, algorithm: 'bayer4', levels: 5, pixelSize: 2, mono: false, shadow: '#0a0f2e', highlight: '#ffe9b8', strength: 1 },
   grain: { enabled: true, amount: 0.045, size: 1, mono: true },
+  text: { enabled: true, text: 'Gradient', font: 'Satoshi Bold', hex: '#ffffff', align: 'center', size: 160, letterSpacing: 0, lineHeight: 1.1, x: 0.5, y: 0.5, opacity: 1, blend: 'normal' },
 }
 
 export const makeEffect = <T extends EffectType>(type: T, over: Partial<EffectParams[T]> = {}, id = uid()): Effect<T> =>

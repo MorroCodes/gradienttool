@@ -10,6 +10,9 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+
+# Fontshare fonts: self-hostable but not redistributable, fetched by scripts/fonts/fetch.mjs
+public/fonts
 *.local
 
 # Editor directories and files

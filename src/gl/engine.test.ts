@@ -57,6 +57,15 @@ describe('topologyKey', () => {
     expect(topologyKey({ ...hidden, effectsHidden: false })).not.toBe(none)
   })
 
+  it('treats everything about a text but its blend mode as a uniform or a bitmap, never a rebuild', () => {
+    const a = withStack('text', 'glow')
+    const b = withStack('text', 'glow')
+    Object.assign(b.effects[0], { text: 'Something else\nentirely', font: 'Boska', hex: '#00ff00', align: 'right', size: 500, letterSpacing: 0.4, lineHeight: 2, x: 0.1, y: 0.9, opacity: 0.2 })
+    expect(topologyKey(b)).toBe(topologyKey(a))
+    Object.assign(b.effects[0], { blend: 'multiply' })
+    expect(topologyKey(b)).not.toBe(topologyKey(a))
+  })
+
   it('depends on the order of effects', () => {
     expect(topologyKey(withStack('fluted', 'warp2d'))).not.toBe(topologyKey(withStack('warp2d', 'fluted')))
   })

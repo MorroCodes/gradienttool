@@ -1,4 +1,5 @@
 import { RenderTarget, UnsignedByteType, type WebGPURenderer } from 'three/webgpu'
+import { ensureFonts, fontsUsed } from '@/fonts/registry'
 import { resolveSettings } from '@/state/animation'
 import type { Settings } from '@/state/types'
 import { GradientEngine } from '@/gl/engine'
@@ -33,6 +34,8 @@ export class FrameRenderer {
   /** Straight (non-premultiplied) RGBA, top row first. A fresh array each time, so it stays valid after later frames. */
   async frame(time = 0): Promise<Uint8ClampedArray> {
     const { engine, target, width, height } = this
+    // Text is drawn with whatever face is ready, so wait for the ones this document uses.
+    await ensureFonts(fontsUsed(this.settings))
     engine.setSettings(resolveSettings(this.settings, time))
     engine.render({ target, width, height, premultiplied: false })
     const raw = (await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height)) as Uint8Array | Uint8ClampedArray

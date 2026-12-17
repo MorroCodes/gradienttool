@@ -19,6 +19,8 @@ export type EffectGetter<T extends EffectType> = (settings: Settings) => Effect<
 export interface PassModule {
   node: N
   update: Updater
+  /** Frees GPU resources the pass owns beyond its material (a texture it uploads). */
+  dispose?: () => void
 }
 
 export const effectAt =

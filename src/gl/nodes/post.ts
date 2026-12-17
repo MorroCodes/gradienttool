@@ -29,8 +29,8 @@ export const getBlueNoiseTexture = (): DataTexture => {
  * The stack stores linear, premultiplied colour. Effects that think in display terms
  * (halftone, dithering, grain) read it as straight sRGB and convert back when done.
  */
-const toDisplay = (c: N): N => vec4(linearToSrgbNode(clamp(c.rgb.div(max(c.a, 1e-4)), 0, 1)), c.a)
-const fromDisplay = (rgb: N, a: N): N => vec4(srgbToLinearNode(clamp(rgb, 0, 1)).mul(a), a)
+export const toDisplay = (c: N): N => vec4(linearToSrgbNode(clamp(c.rgb.div(max(c.a, 1e-4)), 0, 1)), c.a)
+export const fromDisplay = (rgb: N, a: N): N => vec4(srgbToLinearNode(clamp(rgb, 0, 1)).mul(a), a)
 
 export function createVignettePass(ctx: Ctx, e: Effect<'vignette'>, src: N, get: EffectGetter<'vignette'>): PassModule {
   const intensity = uniform(0.5)

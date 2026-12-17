@@ -137,6 +137,14 @@ await page.waitForTimeout(600)
 const autosaved = await page.evaluate(() => JSON.parse(localStorage.getItem('gradienttool:doc:v1') ?? '{}').effects?.some((e) => e.kind === 'dither'))
 check('edits and autosave work offline', autosaved === true)
 
+// The bundled text fonts are precached files of this origin: a Text effect draws in them with the network off.
+await page.getByTestId('add-effect').click()
+await page.getByTestId('add-effect-dialog').getByRole('button', { name: /^Text/ }).click()
+await page.waitForFunction(() => [...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'Satoshi Bold' && f.status === 'loaded'), null, { timeout: 15_000 }).catch(() => {})
+check('a bundled text font loads offline (precached)', await page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'Satoshi Bold' && f.status === 'loaded')))
+check('and the text panel shows no font warning', (await page.getByTestId('font-warning').count()) === 0)
+await page.getByRole('button', { name: /^Delete Text/ }).click()
+
 const download = async (trigger, name) => {
   const [d] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), trigger()])
   const file = path.join(outDir, name + path.extname(d.suggestedFilename()))

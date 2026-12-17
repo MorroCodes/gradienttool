@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultSettings, createTimeline } from './defaults'
-import { clampSize, DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeMotionPrefs, normalizeSettings, normalizeSnapPrefs, parseHex } from './normalize'
+import { clampSize, DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeMotionPrefs, normalizeSettings, normalizeSnapPrefs, parseHex, sanitizeFontName, sanitizeText } from './normalize'
 import { DEFAULT_MOTION, MAX_PIXELS, MAX_SIZE, MAX_TRACKS, MIN_SIZE, type Effect, type Settings, type Track } from './types'
 
 describe('parseHex', () => {
@@ -138,6 +138,52 @@ describe('normalizeSettings', () => {
   it('assigns ids to layers that lack one', () => {
     const s = normalizeSettings({ layers: [{ hex: '#ffffff' }, { hex: '#000000' }] })
     expect(new Set(s.layers.map((l) => l.id)).size).toBe(2)
+  })
+})
+
+describe('text effects', () => {
+  const text = (over: object = {}) => normalizeSettings({ effects: [{ id: 't', kind: 'text', ...over }] }).effects[0] as Effect<'text'>
+
+  it('fills in defaults and keeps valid fields', () => {
+    expect(text({ text: 'Hi', font: 'Erode', align: 'right', size: 300, letterSpacing: 0.1, blend: 'multiply' })).toMatchObject({
+      id: 't',
+      kind: 'text',
+      enabled: true,
+      text: 'Hi',
+      font: 'Erode',
+      align: 'right',
+      size: 300,
+      letterSpacing: 0.1,
+      blend: 'multiply',
+      lineHeight: 1.1,
+    })
+  })
+
+  it('falls back for an unknown alignment or blend mode and for a missing font', () => {
+    expect(text({ align: 'justify', blend: 'disco', font: '   ' })).toMatchObject({ align: 'center', blend: 'normal', font: 'Satoshi Bold' })
+  })
+
+  it('clamps numbers that would break the layout or run the renderer out of memory', () => {
+    expect(text({ size: 1e9, letterSpacing: -50, lineHeight: 0, opacity: 4, x: 1e6, y: -1e6 })).toMatchObject({ size: 2000, letterSpacing: -1, lineHeight: 0.2, opacity: 1, x: 11, y: -10 })
+  })
+
+  it('cleans up the text: no control characters, capped length and line count', () => {
+    expect(sanitizeText('a\r\nb\u0000\u0007c\td')).toBe('a\nbcd')
+    expect(sanitizeText('x'.repeat(5000))).toHaveLength(500)
+    expect(sanitizeText(Array.from({ length: 50 }, () => 'l').join('\n')).split('\n')).toHaveLength(12)
+    expect(text({ text: 123 as never }).text).toBe('Gradient')
+  })
+
+  it('keeps a font name to one short printable line', () => {
+    expect(sanitizeFontName('  Foo\nBar\u0000  ')).toBe('FooBar')
+    expect(sanitizeFontName('n'.repeat(500))).toHaveLength(120)
+  })
+
+  it('never animates text or font, even when they look like a colour', () => {
+    const t = [{ id: 'a', target: { owner: 'effect', id: 't', field: 'text' }, keys: [{ t: 0, value: '#ff0000', ease: 'linear' }] }, { id: 'b', target: { owner: 'effect', id: 't', field: 'font' }, keys: [{ t: 0, value: '#00ff00', ease: 'linear' }] }, { id: 'c', target: { owner: 'effect', id: 't', field: 'size' }, keys: [{ t: 0, value: 200, ease: 'linear' }] }, { id: 'd', target: { owner: 'effect', id: 't', field: 'hex' }, keys: [{ t: 0, value: '#00ff00', ease: 'linear' }] }]
+    const s = normalizeSettings({ effects: [{ id: 't', kind: 'text', text: '#ff0000' }], timeline: { duration: 5, fps: 30, tracks: t } })
+    expect(s.timeline.tracks.map((x) => x.id)).toEqual(['c', 'd'])
+    expect((s.effects[0] as Effect<'text'>).text).toBe('#ff0000')
   })
 })
 

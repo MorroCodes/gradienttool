@@ -7,7 +7,9 @@
  *   5. Animation: a keyframed document at time t equals the same values rendered as a plain static document, frames differ over
  *      time, an animated frost value never leaves the cheap-to-compile range, and an animated frame at 400px and at 1600px
  *      wide agree as well as a still does (animation adds no resolution dependence).
- *   6. The frame renderer behind video and GIF export (one engine, many frames) gives exactly what a one-off render at that
+ *   6. Text: both backends agree (including multi-line, right alignment, spacing, blend modes and opacity), empty text changes nothing,
+ *      an animated size/spacing/colour frame equals the same values as a still, and text looks the same at 400px and at 1600px wide.
+ *   7. The frame renderer behind video and GIF export (one engine, many frames) gives exactly what a one-off render at that
  *      time gives, in any order, with frames that stay intact after later ones are rendered.
  *
  *   node parity.mjs [--out DIR] [--sheet]
@@ -78,6 +80,17 @@ const CASES = {
   'frost-t4': { effects: [['fluted', { frost: 0.3 }]], tracks: 'FROST', at: 4 },
   'frost-none': { effects: [['fluted', { frost: 0 }]] },
   'frost-static-0.6': { effects: [['fluted', { frost: 0.6 }]] },
+  // Text. Fonts are bundled (scripts/fonts/fetch.mjs); a missing file would fall back to a system font and still agree across backends.
+  text: { effects: [['text', { text: 'Gradient', size: 200 }]] },
+  'text-multiline-right': { effects: [['text', { text: 'Two lines\nof type', font: 'Gambetta Italic', align: 'right', size: 120, letterSpacing: 0.08, lineHeight: 1.4, x: 0.92, y: 0.4, hex: '#ffd23f' }]] },
+  'text-multiply': { effects: [['text', { text: 'MULTIPLY', font: 'Cabinet Grotesk Black', size: 220, blend: 'multiply', hex: '#ff2a3f', opacity: 0.8 }]] },
+  'text-difference': { effects: [['text', { text: 'diff', font: 'Boska Black', size: 300, blend: 'difference', hex: '#ffffff' }]] },
+  'text-then-warp': { effects: [['text', { text: 'Warped', size: 260 }], ['warp2d', { type: 'sine', amount: 0.12 }]] },
+  'text-offscreen': { effects: [['text', { text: 'Cut off', size: 300, align: 'left', x: 0.8, y: 0.9 }]] },
+  'text-empty': { effects: [['text', { text: '' }]] },
+  'text-anim-t0': { effects: [['text', { text: 'Move', size: 120 }]], tracks: 'TEXT', at: 0 },
+  'text-anim-t2': { effects: [['text', { text: 'Move', size: 120 }]], tracks: 'TEXT', at: 2 },
+  'text-anim-t2-static': { effects: [['text', { text: 'Move', size: 120 }]], tracks: 'TEXT', at: 2, bake: true },
 }
 
 const TRACKS = {
@@ -88,6 +101,12 @@ const TRACKS = {
     { owner: 'effect', index: 1, field: 'intensity', keys: [[0, 0.9], [4, 2]] },
   ],
   FROST: [{ owner: 'effect', index: 0, field: 'frost', keys: [[0, 0], [4, 0.6]] }],
+  TEXT: [
+    { owner: 'effect', index: 0, field: 'size', keys: [[0, 120], [4, 240]] },
+    { owner: 'effect', index: 0, field: 'letterSpacing', keys: [[0, 0], [4, 0.3]] },
+    { owner: 'effect', index: 0, field: 'x', keys: [[0, 0.3], [4, 0.7]] },
+    { owner: 'effect', index: 0, field: 'hex', keys: [[0, '#ffffff'], [4, '#ff2a3f']] },
+  ],
 }
 
 async function renderAll(backend) {
@@ -165,6 +184,28 @@ async function renderResolutionPairs(backend) {
     },
     { tracks: TRACKS.MOVE },
   )
+  await browser.close()
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Buffer.from(v.split(',')[1], 'base64')]))
+}
+
+/** Text at 400px and at 1600px wide: sizes are relative to the artboard height, so the pictures should agree up to resolution. */
+async function renderTextResolutionPair(backend) {
+  const browser = await launch(backend)
+  const { page } = await openApp(browser, backend, { viewport: { width: 1000, height: 650 } })
+  await page.waitForTimeout(500)
+  const out = await page.evaluate(async () => {
+    const gt = window.__gt
+    const settings = { ...gt.defaults(), effects: [gt.makeEffect('text', { text: 'Resolution\nindependent', font: 'Satoshi Bold', size: 130, letterSpacing: 0.04, lineHeight: 1.2, hex: '#ffffff' })] }
+    const shoot = async (w, h) => {
+      const img = await gt.renderPixels(gt.gl, { ...settings, width: w, height: h }, w, h, 0)
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      canvas.getContext('2d').putImageData(new ImageData(img.data, w, h), 0, 0)
+      return canvas.toDataURL('image/png')
+    }
+    return { a400: await shoot(400, 250), a1600: await shoot(1600, 1000) }
+  })
   await browser.close()
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Buffer.from(v.split(',')[1], 'base64')]))
 }
@@ -296,6 +337,29 @@ const frostEnd = await meanAbsDiff(g['frost-t4'], g['frost-static-0.6'])
 check('animated frost reaches its keyed value', frostEnd < 0.01, `diff ${frostEnd.toFixed(4)}`)
 const frostChange = await meanAbsDiff(g['frost-t0'], g['frost-t4'])
 check('frost visibly changes over time', frostChange > 0.1, `diff ${frostChange.toFixed(3)}`)
+
+// 6. Text.
+const textDiff = await meanAbsDiff(g.text, g.empty)
+check('text changes the picture', textDiff > 1, `diff ${textDiff.toFixed(2)}`)
+const emptyText = await meanAbsDiff(g['text-empty'], g.empty)
+check('empty text changes nothing', emptyText < 0.05, `diff ${emptyText.toFixed(4)}`)
+const warpedText = await meanAbsDiff(g['text-then-warp'], g.text)
+check('a warp after the text bends it', warpedText > 3, `diff ${warpedText.toFixed(2)}`)
+const textMoved = await meanAbsDiff(g['text-anim-t0'], g['text-anim-t2'])
+check('animated size, spacing, position and colour change the text over time', textMoved > 2, `diff ${textMoved.toFixed(2)}`)
+for (const [name, imgs] of [['WebGPU', g], ['WebGL2', gl.images]]) {
+  const d = await meanAbsDiff(imgs['text-anim-t2'], imgs['text-anim-t2-static'])
+  check(`${name}: animated text at t equals the same values as a still`, d < 0.01, `diff ${d.toFixed(4)}`)
+}
+{
+  const r = await renderTextResolutionPair('webgpu')
+  const down = await sharp(r.a1600).resize(400, 250, { kernel: 'lanczos3' }).png().toBuffer()
+  // The browser hints and snaps glyphs to whole pixels, so at 400px the strokes are a little heavier (~5% more ink) and the baseline can
+  // sit up to half a pixel off. Blurring ignores that; a text drawn at the wrong size or place would still be far off.
+  const soft = (png) => sharp(png).blur(2).png().toBuffer()
+  const d = await meanAbsDiff(await soft(r.a400), await soft(down))
+  check('text looks the same at 400px and 1600px', d < 2, `diff ${d.toFixed(3)} (gradient alone: ~0.2)`)
+}
 
 {
   const r = await renderResolutionPairs('webgpu')

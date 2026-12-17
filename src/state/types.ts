@@ -193,7 +193,37 @@ export interface Grain {
   mono: boolean
 }
 
-export const EFFECT_TYPES = ['warp2d', 'warp3d', 'lens', 'fluted', 'glitch', 'chromatic', 'glow', 'vignette', 'halftone', 'dither', 'grain'] as const
+export const TEXT_ALIGNS = ['left', 'center', 'right'] as const
+export type TextAlign = (typeof TEXT_ALIGNS)[number]
+
+/** Limits for the text of an untrusted document. */
+export const MAX_TEXT_LENGTH = 500
+export const MAX_TEXT_LINES = 12
+export const MAX_FONT_NAME_LENGTH = 120
+
+/** Text drawn over the image made so far. Effects below it in the stack get the text too (a warp placed after it bends it). */
+export interface TextEffect {
+  enabled: boolean
+  text: string
+  /** Name of a font face (see `src/fonts`): a bundled one, a system family, an uploaded file or an installed font. */
+  font: string
+  hex: string
+  /** Which edge of the text sits at `x`: the left edge, the middle or the right edge. */
+  align: TextAlign
+  /** Font size in px on a 1000px tall artboard. */
+  size: number
+  /** Extra space between letters, in em. */
+  letterSpacing: number
+  /** Distance between baselines as a multiple of the font size. */
+  lineHeight: number
+  /** Anchor as a fraction of the artboard (0,0 = top-left); the text block is centred vertically on `y`. */
+  x: number
+  y: number
+  opacity: number
+  blend: BlendMode
+}
+
+export const EFFECT_TYPES = ['warp2d', 'warp3d', 'lens', 'fluted', 'glitch', 'chromatic', 'glow', 'vignette', 'halftone', 'dither', 'grain', 'text'] as const
 export type EffectType = (typeof EFFECT_TYPES)[number]
 
 export interface EffectParams {
@@ -208,6 +238,7 @@ export interface EffectParams {
   halftone: Halftone
   dither: Dither
   grain: Grain
+  text: TextEffect
 }
 
 /** One entry of the effect stack. The same type may appear any number of times. */

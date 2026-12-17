@@ -1,5 +1,13 @@
+import { AlignCenterIcon, AlignLeftIcon, AlignRightIcon } from 'lucide-react'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Textarea } from '@/components/ui/textarea'
+import { sanitizeText } from '@/state/normalize'
+import { useStore } from '@/state/store'
+import { MAX_TEXT_LENGTH, type TextAlign } from '@/state/types'
 import { BoolField, EnumField, FieldGroup, HexField, NumField } from './bound'
+import { FontField } from './FontPicker'
 import {
+  BLEND_OPTIONS,
   CHROMATIC_OPTIONS,
   DITHER_OPTIONS,
   FLUTE_OPTIONS,
@@ -172,6 +180,54 @@ export function GrainPanel({ effect }: { effect: Effect<'grain'> }) {
       <NumField effect={effect} field="amount" label="Amount" min={0} max={0.5} step={0.005} />
       <NumField effect={effect} field="size" label="Size" min={1} max={8} step={0.5} unit="px" />
       <BoolField effect={effect} field="mono" label="Monochrome" />
+    </FieldGroup>
+  )
+}
+
+const ALIGN_OPTIONS: { value: TextAlign; label: string; Icon: typeof AlignLeftIcon }[] = [
+  { value: 'left', label: 'Left', Icon: AlignLeftIcon },
+  { value: 'center', label: 'Centre', Icon: AlignCenterIcon },
+  { value: 'right', label: 'Right', Icon: AlignRightIcon },
+]
+
+export function TextPanel({ effect }: { effect: Effect<'text'> }) {
+  const patchEffect = useStore((s) => s.patchEffect)
+  return (
+    <FieldGroup>
+      <div className="grid gap-1.5">
+        <label htmlFor={`text-${effect.id}`} className="text-xs text-muted-foreground">
+          Text
+        </label>
+        <Textarea
+          id={`text-${effect.id}`}
+          data-testid="text-content"
+          className="min-h-14 resize-y text-sm"
+          rows={2}
+          maxLength={MAX_TEXT_LENGTH}
+          spellCheck={false}
+          value={effect.text}
+          onChange={(e) => patchEffect(effect.id, { text: sanitizeText(e.target.value) })}
+        />
+      </div>
+      <FontField effect={effect} />
+      <HexField effect={effect} field="hex" label="Colour" />
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="text-muted-foreground">Alignment</span>
+        <ToggleGroup aria-label="Text alignment" value={[effect.align]} onValueChange={(v) => v[0] && patchEffect(effect.id, { align: v[0] as TextAlign })} variant="outline" size="sm" spacing={0}>
+          {ALIGN_OPTIONS.map(({ value, label, Icon }) => (
+            <ToggleGroupItem key={value} value={value} aria-label={`Align ${label.toLowerCase()}`} title={label}>
+              <Icon />
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </div>
+      <EnumField effect={effect} field="blend" label="Blend" options={BLEND_OPTIONS} />
+      <NumField effect={effect} field="opacity" label="Opacity" min={0} max={1} step={0.005} displayScale={100} unit="%" />
+      <NumField effect={effect} field="size" label="Font size" min={8} max={600} step={1} unit="px" />
+      <NumField effect={effect} field="letterSpacing" label="Letter spacing" min={-0.2} max={1} step={0.005} unit="em" />
+      <NumField effect={effect} field="lineHeight" label="Line height" min={0.6} max={2.5} step={0.01} unit="×" />
+      <NumField effect={effect} field="x" label="Position X" min={-0.25} max={1.25} step={0.005} displayScale={100} unit="%" />
+      <NumField effect={effect} field="y" label="Position Y" min={-0.25} max={1.25} step={0.005} displayScale={100} unit="%" />
     </FieldGroup>
   )
 }

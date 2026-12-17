@@ -317,7 +317,7 @@ console.log('\n# effects: detail, add flow, toggles')
 
   await page.getByTestId('add-effect').tap()
   await settle(page)
-  check('Add effect lists every effect kind', (await page.getByTestId('effect-kinds').locator('button').count()) === 11)
+  check('Add effect lists every effect kind', (await page.getByTestId('effect-kinds').locator('button').count()) === 12)
   await canvasClear(page, 'add-effect pane')
   await page.getByRole('button', { name: 'Lens distortion' }).tap()
   await settle(page)

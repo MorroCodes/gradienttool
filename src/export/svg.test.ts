@@ -81,6 +81,34 @@ describe('buildSvg', () => {
     expect(buildSvg(s, 10, 10).dropped).toEqual(['Warp 3D', 'Fluted glass', 'Glitch', 'Chromatic aberration', 'Halftone', 'Dithering', 'Warp 2D (swirl)'])
   })
 
+  it('writes text as live SVG text and does not report it as dropped', () => {
+    const s = plain()
+    s.width = 1000
+    s.height = 500
+    s.effects = [makeEffect('text', { text: 'A & <B>\nsecond', font: 'Gambetta Italic', align: 'right', size: 100, letterSpacing: 0.1, lineHeight: 1.2, x: 0.9, y: 0.5, hex: '#ff8800', opacity: 0.5, blend: 'multiply' })]
+    const { svg, dropped } = buildSvg(s, 100, 50)
+    expect(dropped).toEqual([])
+    expect(svg).toContain('A &amp; &lt;B&gt;')
+    expect(svg).toContain('text-anchor="end"')
+    expect(svg).toContain("font-family=\"'Gambetta', serif\"")
+    expect(svg).toContain('font-style="italic"')
+    // 100 px on a 1000 px tall reference is 50 user units on this 500 px tall document, so spacing is 0.1 em = 5.
+    expect(svg).toContain('font-size="50"')
+    expect(svg).toContain('letter-spacing="5"')
+    expect(svg).toContain('fill="#ff8800"')
+    expect(svg).toContain('fill-opacity="0.5"')
+    expect(svg).toContain('mix-blend-mode:multiply')
+    // Two lines are centred on y = 250, 60 apart.
+    expect(svg).toContain('x="900" y="220"')
+    expect(svg).toContain('x="900" y="280"')
+  })
+
+  it('skips empty text and disabled text', () => {
+    const s = plain()
+    s.effects = [makeEffect('text', { text: '  ' }), makeEffect('text', { enabled: false })]
+    expect(buildSvg(s, 10, 10).svg).not.toContain('<text')
+  })
+
   it('ignores disabled effects', () => {
     const s = plain()
     s.effects = [makeEffect('fluted', { enabled: false }), makeEffect('glow', { enabled: false })]

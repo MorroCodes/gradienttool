@@ -22,7 +22,10 @@ import {
   MAX_KEYS_PER_TRACK,
   MAX_LABEL_LENGTH,
   MAX_PIXELS,
+  MAX_FONT_NAME_LENGTH,
   MAX_SIZE,
+  MAX_TEXT_LENGTH,
+  MAX_TEXT_LINES,
   MAX_TRACKS,
   MIN_DURATION,
   MIN_FPS,
@@ -32,6 +35,7 @@ import {
   SHAPES,
   SNAP_RATES,
   SVG_MODES,
+  TEXT_ALIGNS,
   VIDEO_SCALES,
   VIGNETTE_BLENDS,
   WARP2D_TYPES,
@@ -104,7 +108,27 @@ export function clampSize(width: number, height: number) {
   return { width: w, height: h }
 }
 
+const stripControl = (s: string, keep = -1): string =>
+  Array.from(s)
+    .filter((ch) => {
+      const c = ch.codePointAt(0)!
+      return (c >= 32 && c !== 127) || c === keep
+    })
+    .join('')
+
+/** Text as typed: newlines kept, other control characters dropped, length and line count capped. */
+export const sanitizeText = (raw: string): string =>
+  stripControl(raw.replace(/\r\n?/g, '\n'), 10)
+    .slice(0, MAX_TEXT_LENGTH)
+    .split('\n')
+    .slice(0, MAX_TEXT_LINES)
+    .join('\n')
+
+/** A font name ends up in CSS and SVG attributes, so keep it to one short line of printable characters. */
+export const sanitizeFontName = (raw: string): string => stripControl(raw).trim().slice(0, MAX_FONT_NAME_LENGTH)
+
 const EFFECT_ENUMS: Partial<Record<EffectType, Record<string, readonly string[]>>> = {
+  text: { align: TEXT_ALIGNS, blend: BLEND_MODES },
   warp2d: { type: WARP2D_TYPES },
   fluted: { profile: FLUTE_PROFILES },
   chromatic: { mode: CHROMATIC_MODES },
@@ -116,8 +140,24 @@ const EFFECT_ENUMS: Partial<Record<EffectType, Record<string, readonly string[]>
 
 const isEffectType = (v: unknown): v is EffectType => EFFECT_TYPES.includes(v as EffectType)
 
-const normalizeEffect = (type: EffectType, raw: unknown, id: string): Effect =>
-  ({ id, kind: type, ...mergeInto(EFFECT_DEFAULTS[type], raw, EFFECT_ENUMS[type]) }) as Effect
+function normalizeText(t: Effect<'text'>): Effect<'text'> {
+  return {
+    ...t,
+    text: sanitizeText(t.text),
+    font: sanitizeFontName(t.font) || EFFECT_DEFAULTS.text.font,
+    size: clamp(t.size, 1, 2000),
+    letterSpacing: clamp(t.letterSpacing, -1, 4),
+    lineHeight: clamp(t.lineHeight, 0.2, 5),
+    x: clamp(t.x, -10, 11),
+    y: clamp(t.y, -10, 11),
+    opacity: clamp(t.opacity, 0, 1),
+  }
+}
+
+const normalizeEffect = (type: EffectType, raw: unknown, id: string): Effect => {
+  const effect = { id, kind: type, ...mergeInto(EFFECT_DEFAULTS[type], raw, EFFECT_ENUMS[type]) } as Effect
+  return effect.kind === 'text' ? normalizeText(effect) : effect
+}
 
 /** Effects used to be one fixed slot per type; keep the enabled ones, in the order the old pipeline applied them. */
 function migrateLegacyEffects(raw: Rec): Effect[] {

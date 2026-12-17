@@ -15,6 +15,7 @@ import { createLensPass } from './nodes/lens'
 import { GlowChain, createGlowComposite, makeMaterial, makeTarget } from './nodes/glow'
 import { createBasePass } from './nodes/gradient'
 import { createDitherPass, createGrainPass, createHalftonePass, createOutputPass, createVignettePass } from './nodes/post'
+import { createTextPass } from './nodes/text'
 import { createWarp2DPass, createWarp3DPass } from './nodes/warp'
 import { COORDINATE_KINDS, enabledEffects } from '@/state/effects'
 import { effectAt, type FrameInfo, type PassModule, type Updater } from './types'
@@ -48,6 +49,7 @@ const effectKey = (e: Effect): unknown => {
       return [e.mode, e.spectral]
     case 'glow':
     case 'vignette':
+    case 'text':
       return e.blend
     case 'halftone':
       return [e.mode, e.shape]
@@ -84,6 +86,7 @@ export class GradientEngine {
   private steps: Step[] = []
   private updaters: Updater[] = []
   private glows: GlowChain[] = []
+  private disposers: (() => void)[] = []
   private setPremultiplied: ((on: boolean) => void) | null = null
   private outputMaterial: NodeMaterial | null = null
   private readonly renderer: WebGPURenderer
@@ -110,6 +113,8 @@ export class GradientEngine {
     for (const step of this.steps) step.material.dispose()
     this.outputMaterial?.dispose()
     for (const glow of this.glows) glow.dispose()
+    for (const dispose of this.disposers) dispose()
+    this.disposers = []
     this.steps = []
     this.updaters = []
     this.glows = []
@@ -179,7 +184,11 @@ export class GradientEngine {
         case 'grain':
           pass = createGrainPass(ctx, e, input, effectAt<'grain'>(i), i)
           break
+        case 'text':
+          pass = createTextPass(ctx, e, input, effectAt<'text'>(i))
+          break
       }
+      if (pass.dispose) this.disposers.push(pass.dispose)
       this.steps.push({ target: dst, material: makeMaterial(pass.node), ...extra })
       this.updaters.push(pass.update)
       src = dst

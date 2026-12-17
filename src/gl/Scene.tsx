@@ -4,6 +4,7 @@ import { Vector2, WebGPURenderer } from 'three/webgpu'
 import { resolveSettings } from '@/state/animation'
 import { usePlayback } from '@/state/playback'
 import { useStore } from '@/state/store'
+import { ensureFonts, restoreFonts, useFonts } from '@/fonts/registry'
 import { runBenchmark, readDeviceHints } from './benchmark'
 import { GradientEngine, configureRenderer } from './engine'
 import { registerRenderer } from './renderer'
@@ -41,7 +42,7 @@ function EngineDriver() {
     engine.current = e
     registerRenderer(gl)
     if (import.meta.env.DEV) {
-      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, playback: usePlayback, resolveSettings, renderPixels, FrameRenderer, defaults: createDefaultSettings, buildSvg, makeEffect, presets: PRESETS }
+      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, playback: usePlayback, resolveSettings, renderPixels, FrameRenderer, defaults: createDefaultSettings, buildSvg, makeEffect, presets: PRESETS, fonts: { useFonts, ensureFonts } }
     }
     useStore.getState().setBackend(readDeviceHints(gl).backend)
     invalidate()
@@ -59,6 +60,14 @@ function EngineDriver() {
       }),
     [invalidate],
   )
+
+  // A font that finished loading changes how text is drawn.
+  useEffect(() => {
+    void restoreFonts()
+    return useFonts.subscribe((s, prev) => {
+      if (s.version !== prev.version) invalidate()
+    })
+  }, [invalidate])
 
   useEffect(
     () =>

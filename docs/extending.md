@@ -25,6 +25,18 @@ Example: a "pixelate" effect.
 
 If the effect only moves coordinates (a warp, the lens), also decide whether it can be folded into the gradient: add its kind to `COORDINATE_KINDS`, give `createBasePass` a module for it (see `gl/nodes/lens.ts` for the smallest example) and remember the **reverse-order** rule. Keep the maths in a pure function so it can be unit-tested (`gl/lens.ts`).
 
+## Add a bundled font face
+
+1. `src/fonts/bundled.json`: add `{ "name", "slug", "family", "weight", "italic"?, "group" }`. `slug` is the family's id on [fontshare.com](https://www.fontshare.com/fonts) (the last part of its URL), `weight` is 100–900 and `italic` selects the italic of that weight; `name` is what documents store and the picker shows, so **never rename one** (old documents would lose their font); `group` is `Sans`, `Display`, `Serif` or `Script` (the picker's headings, and the generic family an SVG falls back to).
+2. `npm run fonts` downloads what is missing into `public/fonts/` (git-ignored: the ITF Free Font License doesn't allow redistributing the files, only self-hosting them; see `AGENTS.md`). Only fonts whose licence permits self-hosting belong here, and an OFL font could be committed instead if you prefer.
+3. `fonts.test.ts` checks names and files are unique; `text.mjs` loads every face in the manifest. A new group needs adding to `GROUPS` in `ui/FontPicker.tsx` (and `GENERIC_BY_GROUP` in `fonts/registry.ts` if it needs its own generic family).
+
+A text effect's default font (`EFFECT_DEFAULTS.text.font`) must stay in the manifest (a test checks it).
+
+## Add a string field to an effect
+
+Numbers and `#rrggbb` colours are animatable and validated generically; a free string is neither. Like `text` and `font` of the text effect: sanitise it in `normalize.ts` (see `normalizeText`: length, control characters), and if it can look like a colour add its name to `IDENTITY_FIELDS` in `state/animatable.ts` so no clock or track can target it.
+
 ## Add an easing
 
 `EASINGS` in `state/types.ts` → `CURVES` in `state/easing.ts` (a `Record`, so the compiler asks for it; it must return exactly 0 at 0 and 1 at 1, `ease()` guarantees the ends) → `EASING_LABELS`. The desktop inspector, the phone chips and the curve glyph (`ui/timeline/EasingGlyph.tsx`) pick it up from those; add it to the expectations in `easing.test.ts` and the order assertions in `e2e.mjs` / `mobile.mjs`.
