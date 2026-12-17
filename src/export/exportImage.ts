@@ -24,6 +24,8 @@ export interface ExportOutcome {
   /** Effects an approximate SVG could not represent. */
   dropped: string[]
   limited: boolean
+  /** Set for an animated export. */
+  clip?: { frames: number; fps: number; seconds: number; codec: string }
 }
 
 interface ExportOptions {

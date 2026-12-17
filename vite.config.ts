@@ -63,7 +63,9 @@ export default defineConfig({
   },
   // The AVIF encoder locates its .wasm with `new URL(..., import.meta.url)`, which breaks if the
   // dev server pre-bundles the package. The worker must be ES format to allow its dynamic import.
-  optimizeDeps: { exclude: ['@jsquash/avif'] },
+  // Mediabunny and gifenc are only imported lazily (video/GIF export); listing them stops the dev server
+  // discovering them mid-session, re-optimising and reloading the page in the middle of an export.
+  optimizeDeps: { exclude: ['@jsquash/avif'], include: ['mediabunny', 'gifenc'] },
   worker: { format: 'es' },
   test: {
     environment: 'node',

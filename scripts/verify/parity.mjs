@@ -7,6 +7,8 @@
  *   5. Animation: a keyframed document at time t equals the same values rendered as a plain static document, frames differ over
  *      time, an animated frost value never leaves the cheap-to-compile range, and an animated frame at 400px and at 1600px
  *      wide agree as well as a still does (animation adds no resolution dependence).
+ *   6. The frame renderer behind video and GIF export (one engine, many frames) gives exactly what a one-off render at that
+ *      time gives, in any order, with frames that stay intact after later ones are rendered.
  *
  *   node parity.mjs [--out DIR] [--sheet]
  * With --out, every render is written as a PNG; with --sheet a contact sheet per backend is built too.
@@ -167,6 +169,51 @@ async function renderResolutionPairs(backend) {
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Buffer.from(v.split(',')[1], 'base64')]))
 }
 
+/** One `FrameRenderer` (what video/GIF export uses) against one-off `renderPixels` calls, frames visited out of order. */
+async function renderFrameSequence(backend) {
+  const browser = await launch(backend)
+  const { page, errors } = await openApp(browser, backend, { viewport: { width: 1000, height: 650 } })
+  await page.waitForTimeout(500)
+  const out = await page.evaluate(
+    async ({ tracks }) => {
+      const gt = window.__gt
+      const [w, h] = [320, 200]
+      const doc = { ...gt.defaults(), width: w, height: h, effects: [gt.makeEffect('warp2d', { amount: 0.2 }), gt.makeEffect('glow')] }
+      doc.timeline = {
+        duration: 10,
+        fps: 30,
+        tracks: tracks.map((t, i) => ({
+          id: `tr${i}`,
+          target: { owner: t.owner, id: t.owner === 'layer' ? t.id : doc.effects[t.index].id, field: t.field },
+          keys: t.keys.map(([at, value]) => ({ t: at, value, ease: 'linear' })),
+        })),
+      }
+      const maxDiff = (a, b) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0)
+      const frames = new gt.FrameRenderer(gt.gl, doc, w, h)
+      let worst = 0
+      const kept = []
+      for (const t of [2.5, 0, 4, 1, 2.5]) {
+        const got = await frames.frame(t)
+        const want = (await gt.renderPixels(gt.gl, doc, w, h, t)).data
+        worst = Math.max(worst, maxDiff(got, want))
+        kept.push({ got, copy: Uint8ClampedArray.from(got) })
+      }
+      frames.dispose()
+      return {
+        worst,
+        // every frame still holds what it held when it was returned
+        intact: kept.every((k) => maxDiff(k.got, k.copy) === 0),
+        sameTimeSame: maxDiff(kept[0].got, kept[4].got),
+        differ: maxDiff(kept[1].got, kept[2].got),
+        alphaOpaque: kept.every((k) => k.got.every((v, i) => i % 4 !== 3 || v === 255)),
+      }
+    },
+    { tracks: TRACKS.MOVE },
+  )
+  await browser.close()
+  return { ...out, errors }
+}
+
 const raw = (png) => sharp(png).removeAlpha().raw().toBuffer()
 async function meanAbsDiff(a, b) {
   const [A, B] = await Promise.all([raw(a), raw(b)])
@@ -256,6 +303,16 @@ check('frost visibly changes over time', frostChange > 0.1, `diff ${frostChange.
   const animatedDiff = await meanAbsDiff(r.a400, await down(r.a1600))
   const stillDiff = await meanAbsDiff(r.s400, await down(r.s1600))
   check('an animated frame looks the same at 400px and 1600px (as a still does)', animatedDiff < 2 && Math.abs(animatedDiff - stillDiff) < 0.3, `animated ${animatedDiff.toFixed(3)}, still ${stillDiff.toFixed(3)}`)
+}
+
+for (const backend of ['webgpu', 'webgl']) {
+  const r = await renderFrameSequence(backend)
+  const label = backend === 'webgpu' ? 'WebGPU' : 'WebGL2'
+  check(`${label}: a reused frame renderer equals one-off renders, whatever the order`, r.worst === 0, `max diff ${r.worst}`)
+  check(`${label}: frames stay intact after later frames are rendered`, r.intact)
+  check(`${label}: the same time gives the same frame, different times differ`, r.sameTimeSame === 0 && r.differ > 10, `same ${r.sameTimeSame}, differ ${r.differ}`)
+  check(`${label}: frames are opaque with the default background`, r.alphaOpaque)
+  check(`${label}: no console errors in the frame renderer run`, r.errors.length === 0, r.errors.slice(0, 2).join(' | '))
 }
 
 check('no console errors (WebGPU)', gpu.errors.length === 0, gpu.errors.slice(0, 2).join(' | '))

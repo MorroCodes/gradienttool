@@ -311,6 +311,28 @@ export interface SnapPrefs {
 
 export const DEFAULT_SNAP: SnapPrefs = { enabled: true, perSecond: 10 }
 
+/** Animated exports: two kinds of video, and GIF. */
+export const MOTION_FORMATS = ['mp4', 'webm', 'gif'] as const
+export type MotionFormat = (typeof MOTION_FORMATS)[number]
+/** Output size relative to the document, per kind. GIFs are small because they grow quickly. */
+export const VIDEO_SCALES = [0.5, 1, 2] as const
+export const GIF_SCALES = [0.25, 0.5, 1] as const
+/** GIF frame rates. A GIF times frames in hundredths of a second, so these are approximated (see `gifDelays`). */
+export const GIF_FPS = [10, 12, 15, 20, 25, 30] as const
+
+export interface MotionPrefs {
+  format: MotionFormat
+  /** 0.1..1, how much bitrate a video gets (see `bitrateFor`). */
+  quality: number
+  videoScale: number
+  gifScale: number
+  gifFps: number
+  /** Ordered dithering, which hides the banding a 256-colour palette makes of a smooth gradient. */
+  gifDither: boolean
+}
+
+export const DEFAULT_MOTION: MotionPrefs = { format: 'mp4', quality: 0.8, videoScale: 1, gifScale: 0.5, gifFps: 15, gifDither: true }
+
 export interface ExportPrefs {
   format: RasterFormat
   /** 0..1, used by the lossy formats (JPEG, WebP, AVIF). */
@@ -318,4 +340,5 @@ export interface ExportPrefs {
   /** Raster output scale, also used by the embedded-image SVG. */
   scale: number
   svgMode: SvgMode
+  motion: MotionPrefs
 }

@@ -4,8 +4,11 @@ import { createDefaultSettings, createTimeline, EFFECT_DEFAULTS, makeLayer, uid 
 import {
   BLEND_MODES,
   DEFAULT_EASING,
+  DEFAULT_MOTION,
   DEFAULT_SNAP,
   EASINGS,
+  GIF_FPS,
+  GIF_SCALES,
   BLEND_SPACES,
   CHROMATIC_MODES,
   DITHER_ALGORITHMS,
@@ -24,10 +27,12 @@ import {
   MIN_DURATION,
   MIN_FPS,
   MIN_SIZE,
+  MOTION_FORMATS,
   RASTER_FORMATS,
   SHAPES,
   SNAP_RATES,
   SVG_MODES,
+  VIDEO_SCALES,
   VIGNETTE_BLENDS,
   WARP2D_TYPES,
   type ColorLayer,
@@ -35,6 +40,7 @@ import {
   type EffectType,
   type ExportPrefs,
   type Keyframe,
+  type MotionPrefs,
   type Settings,
   type SnapPrefs,
   type Timeline,
@@ -234,7 +240,22 @@ export function normalizeSnapPrefs(raw: unknown): SnapPrefs {
   }
 }
 
-export const DEFAULT_EXPORT_PREFS: ExportPrefs = { format: 'png', quality: 0.92, scale: 1, svgMode: 'native' }
+/** Saved animated-export preferences, validated: every choice must be one the panel offers. */
+export function normalizeMotionPrefs(raw: unknown): MotionPrefs {
+  const d = DEFAULT_MOTION
+  if (!isRec(raw)) return { ...d }
+  const pick = <T extends number>(value: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(value as T) ? (value as T) : fallback)
+  return {
+    format: MOTION_FORMATS.includes(raw.format as never) ? (raw.format as MotionPrefs['format']) : d.format,
+    quality: typeof raw.quality === 'number' && Number.isFinite(raw.quality) ? clamp(raw.quality, 0.1, 1) : d.quality,
+    videoScale: pick(raw.videoScale, VIDEO_SCALES, d.videoScale),
+    gifScale: pick(raw.gifScale, GIF_SCALES, d.gifScale),
+    gifFps: pick(raw.gifFps, GIF_FPS, d.gifFps),
+    gifDither: typeof raw.gifDither === 'boolean' ? raw.gifDither : d.gifDither,
+  }
+}
+
+export const DEFAULT_EXPORT_PREFS: ExportPrefs = { format: 'png', quality: 0.92, scale: 1, svgMode: 'native', motion: DEFAULT_MOTION }
 
 /**
  * Saved export preferences, validated. Older versions stored `format: 'svg'`; SVG is no longer a
@@ -242,12 +263,13 @@ export const DEFAULT_EXPORT_PREFS: ExportPrefs = { format: 'png', quality: 0.92,
  */
 export function normalizeExportPrefs(raw: unknown): ExportPrefs {
   const d = DEFAULT_EXPORT_PREFS
-  if (!isRec(raw)) return { ...d }
+  if (!isRec(raw)) return { ...d, motion: { ...d.motion } }
   const scale = typeof raw.scale === 'number' ? Math.round(raw.scale) : d.scale
   return {
     format: RASTER_FORMATS.includes(raw.format as never) ? (raw.format as ExportPrefs['format']) : d.format,
     quality: typeof raw.quality === 'number' && Number.isFinite(raw.quality) ? clamp(raw.quality, 0.1, 1) : d.quality,
     scale: clamp(scale, 1, 4),
     svgMode: SVG_MODES.includes(raw.svgMode as never) ? (raw.svgMode as ExportPrefs['svgMode']) : d.svgMode,
+    motion: normalizeMotionPrefs(raw.motion),
   }
 }

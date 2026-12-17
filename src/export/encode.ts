@@ -1,5 +1,6 @@
 import type { RasterFormat } from '@/state/types'
 import { encodeAvifInWorker } from './avifClient'
+import { flattenAlpha } from './clip'
 
 export interface RenderedImage {
   width: number
@@ -23,11 +24,6 @@ export const FLATTENS_ALPHA: readonly RasterFormat[] = ['jpeg']
 const canvasToBlob = (canvas: HTMLCanvasElement, mime: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Encoding failed'))), mime, quality))
 
-const hexToBytes = (hex: string): [number, number, number] => {
-  const n = parseInt(hex.slice(1, 7), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
-
 /** Encodes pixels as PNG/JPEG/WebP (canvas) or AVIF (WASM worker). JPEG has no alpha, so transparent areas are flattened onto the background colour. */
 export async function encodeImage(image: RenderedImage, format: RasterFormat, quality: number, flattenHex: string): Promise<Blob> {
   if (format === 'avif') {
@@ -42,17 +38,7 @@ export async function encodeImage(image: RenderedImage, format: RasterFormat, qu
   if (!ctx) throw new Error('2D canvas unavailable')
 
   const pixels = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height)
-  if (FLATTENS_ALPHA.includes(format)) {
-    const [r, g, b] = hexToBytes(flattenHex)
-    const d = pixels.data
-    for (let i = 0; i < d.length; i += 4) {
-      const a = d[i + 3] / 255
-      d[i] = d[i] * a + r * (1 - a)
-      d[i + 1] = d[i + 1] * a + g * (1 - a)
-      d[i + 2] = d[i + 2] * a + b * (1 - a)
-      d[i + 3] = 255
-    }
-  }
+  if (FLATTENS_ALPHA.includes(format)) flattenAlpha(pixels.data, flattenHex)
   ctx.putImageData(pixels, 0, 0)
 
   const mime = CANVAS_MIME[format]

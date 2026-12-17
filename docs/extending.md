@@ -55,6 +55,8 @@ Tracks point at a field of a colour layer or an effect (`TrackTarget`), and `res
 
 **Vector format**: it does not belong in the image format row. Follow the SVG pattern: its own function in `exportImage.ts`, its own panel and button in `ui/ExportPanel.tsx`, and a way to tell the user what is not supported.
 
+**Animated format (video or GIF)**: add it to `MOTION_FORMATS` (`state/types.ts`; `normalizeMotionPrefs` picks it up) and give it a *frame sink* (`addFrame(rgba)`, `finish() → Blob`, `cancel()`; see `video.ts` and `gifClient.ts`). Plan its size and limits in `clip.ts` (`planMotion`, with a unit test), pick the sink in `exportMotion.ts`, and add its label and options to `ui/MotionExport.tsx`. Frames come from `FrameRenderer` at `t = i / fps` and are straight-alpha RGBA, top row first; flatten them with `flattenAlpha` if the format has no transparency. Keep every encoder behind a dynamic import (no three.js and nothing heavy at start-up), and if it is a dependency only imported lazily add it to `optimizeDeps.include` in `vite.config.ts` so the dev server doesn't reload the page the first time it is used. Check it with a real download in `e2e.mjs` (decode it: a `<video>` in the page for video, sharp for GIF) and offline in `pwa.mjs`.
+
 ## Change the document schema
 
 Anything that changes the shape of `Settings` must stay loadable from old saves and share links:

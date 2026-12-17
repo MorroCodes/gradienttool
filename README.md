@@ -45,7 +45,7 @@ Warps at the very top of the stack move the gradient's own coordinates, so they 
 - *Length.* 10 s by default; the length and the frame rate are in the **Animation** panel in the right-hand sidebar, under Canvas. Shortening the timeline keeps keyframes past the new end (drawn dimmed, never reached).
 - *What moves.* Everything numeric or a colour. The effects that flow over time have an explicit parameter to keyframe instead of a speed: **Flow** (warp 2D), **Wave phase** (warp 3D) and **Shuffle** (glitch). Switches and menus (shape, blend, an effect's on/off…) can't be animated.
 - *Also.* Duplicating a colour or an effect copies its animation, deleting one deletes it, and *Randomise colours* (which replaces the colours) takes their animations with it; presets and *Reset* start with an empty timeline.
-- *Exports.* A still (PNG, JPEG, WebP, AVIF, SVG) is the frame under the playhead. Video export is not built yet.
+- *Exports.* A still (PNG, JPEG, WebP, AVIF, SVG) is the frame under the playhead. The whole timeline exports as **MP4, WebM or GIF** from the Video & GIF section of the Export panel (below).
 
 **Canvas** – the Canvas panel sits at the top right, above Export. Drag any edge or corner of the artboard to resize it (`Shift` keeps the aspect ratio, `Alt` resizes from the centre), type a size, or pick a preset: LinkedIn, Instagram (story, post formats, profile), Facebook, X, YouTube, Pinterest, phone wallpapers (iPhone and Android), desktop wallpapers and general ratios, each with an icon. Scroll to pan, `Ctrl`/pinch to zoom. Background colour and transparency, colour blending space and the noise seed are in the same panel.
 
@@ -54,6 +54,10 @@ Warps at the very top of the stack move the gradient's own coordinates, so they 
 **Export** – in the panel on the right (hide it from the toolbar; on a phone it is the Export tab).
 
 - *Image*: PNG, JPEG, WebP or AVIF at 1–4× (capped by the GPU texture limit and a 36 MP budget), with a quality slider for the lossy formats. PNG, WebP and AVIF keep transparency; JPEG fills it with the background colour (the panel says so). AVIF is encoded with libavif compiled to WebAssembly in a Web Worker, because browsers can't encode AVIF from a canvas; it is only downloaded when you export one, and files are small but encode slower than the other formats (about 6 s for 25 MP).
+- *Video & GIF* exports the whole timeline, frame by frame, with the same renderer as a still (so a frame is exactly what you would get by parking the playhead there and exporting a PNG). It needs at least one animated property; otherwise the panel says so.
+  - *MP4* (H.264) plays everywhere; *WebM* (VP9, falling back to VP8 or AV1) is the open alternative. Both are encoded in the browser with WebCodecs, so the buttons are greyed out if your browser can't encode that format. The frame rate is the timeline's (set in the Animation panel). Size is 0.5×, 1× or 2× the canvas (rounded to even numbers, capped at 4K), and the quality slider trades file size for detail.
+  - *GIF* has its own size (0.25×, 0.5×, 1×; at most 1920×1080) and frame rate (10 to 30), up to 1000 frames, and loops forever. A GIF has 256 colours per frame, so a smooth gradient is *dithered* (the checkbox turns it off) to avoid visible bands; the dither pattern is fixed, so it doesn't shimmer from frame to frame. Frame times are rounded so the clip is exactly as long as the timeline. Expect large files: use a smaller size or a lower frame rate, or choose MP4 or WebM.
+  - Video and GIF have no transparency here: a transparent background is filled with the background colour (the panel says so). While exporting, a progress bar and **Cancel** replace the button, playback pauses, and the other downloads wait. Nothing in your document changes.
 - *SVG* has its own panel and download button, marked "Partial support", because it can't reproduce everything:
   - *Vector approximation* uses native gradients, blend modes and filters. Colours, feather, opacity, blend modes, 2D warp, glow, vignette and grain carry over and look close to the render. 3D warp, fluted glass, glitch, chromatic aberration, halftone, dithering and the swirl warp are shader-only and are left out (the panel lists which ones are in your document).
   - *Embedded image* wraps a full-resolution PNG in an SVG, at the scale chosen in the image section.
@@ -70,7 +74,7 @@ src/
   gl/       engine, TSL shader modules, preview quality tiers, device benchmark
     engine.ts        builds one pass per enabled effect from the stack, renders to the canvas or an offscreen target
     nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, post (vignette, halftone, dither, grain, output)
-  export/   raster encoding, SVG generation, export sizing
+  export/   raster encoding, SVG generation, export sizing, the frame renderer, video (Mediabunny) and GIF (worker) export
   ui/       sidebars (colours, effect stack, canvas + animation + export), artboard (resize, zoom/pan/pinch, colour handles, hideable for a clean view), toolbar
   ui/timeline/ the desktop timeline: transport, ruler, tracks, keyframes and their inspector (the phone reuses its keyframe and scrub parts)
   ui/mobile/ the phone layout: editing sheet under the canvas, tab bar, touch reordering, scrub strip, right-hand menu
@@ -83,7 +87,11 @@ Everything that depends on resolution is expressed relative to the artboard heig
 
 ### Animation under the hood
 
-Time enters in exactly one place, `resolveSettings(settings, t)`: the document's keyframed fields are replaced by their value at `t`, and the engine just renders the result. Shaders never see a clock, so the preview, a still export and any future video frame all come from the same function, and the keyframes are plain serialisable data in `Settings.timeline` (saved, shared and undoable like everything else). Animated values are only ever uniforms, so playing never recompiles a shader: the one numeric setting that would (Fluted glass *Frost*, which switches a blur on at any value above 0) is kept just above 0 while it is animated. Video export (WebCodecs) is the planned next step.
+Time enters in exactly one place, `resolveSettings(settings, t)`: the document's keyframed fields are replaced by their value at `t`, and the engine just renders the result. Shaders never see a clock, so the preview, a still export and every frame of a video or GIF all come from the same function, and the keyframes are plain serialisable data in `Settings.timeline` (saved, shared and undoable like everything else). Animated values are only ever uniforms, so playing never recompiles a shader: the one numeric setting that would (Fluted glass *Frost*, which switches a blur on at any value above 0) is kept just above 0 while it is animated.
+
+### Video and GIF under the hood
+
+A clip is a loop over `FrameRenderer.frame(t)` (`src/export/frames.ts`): the engine and the render target are built once, and every frame is `resolveSettings(settings, i / fps)`, a render and a read-back. `renderPixels`, used by every still, is one frame of the same class. MP4 and WebM are muxed by [Mediabunny](https://mediabunny.dev) from WebCodecs `VideoEncoder` output (a lazy chunk, loaded on the first export). GIFs are written by a small encoder of ours on top of [gifenc](https://github.com/mattdesl/gifenc) (its quantiser and writer, with our own dithering and palette mapping), in a Web Worker: each frame gets its own palette and an 8×8 ordered dither, so frames never flicker against each other and compress well. The pure parts (sizes, frame counts, GIF delays, bitrate, the GIF palette and dither) are unit-tested; the real encoders are checked end to end in `scripts/verify`.
 
 ## On a phone
 
@@ -93,12 +101,13 @@ Below 1024px wide (and on any landscape phone) the app switches to a touch layou
 - A tab bar at the bottom opens **Colors, Effects, Timeline, Canvas** and **Export**, each with an icon and a small status line (`3 colours`, `4 on`, `2 · 10 s`, `1080×1350`, `PNG 2×`). Tap the open tab to collapse the sheet. Colors is open by default.
 - Colors and effects are lists you reorder by dragging the grip. Tapping one slides its controls over the list, with a back arrow; "Add effect" shows a grid of every effect.
 - Animation: the clock sits at the end of each slider and colour row (a full-size touch target). Once something is animated, a **play and scrub strip** appears between the canvas and the sheet: play, the time, a bar to drag along (ticks mark the keyframes) and loop. It takes its height from the sheet, so the canvas still keeps its 40%. The Timeline tab lists the animated properties as lanes: drag along a lane to scrub, tap a diamond for its pane (easing chips, time with one-frame steps, value), drag a diamond to move it, or use **+** to add a keyframe at the playhead. Titles fold away (their grey keyframes stay beside them), and the magnet button in the tab's header turns snapping on and off. Length and frame rate are at the bottom of the Canvas tab.
+- Video & GIF export lives in the Export tab, under the image export. It keeps running if you switch tabs.
 - Floating icons on the canvas: undo, redo, hide/show the interface (a clean view of just the gradient), and **⋯**, which opens a drawer from the right with presets, randomise, share/save/load/reset, preview quality and the performance test, and the install option.
 - Pinch to zoom, drag to pan, double-tap to fit; drag the corners of the canvas to resize it. In landscape the sheet docks to the side with a vertical tab rail.
 
 ## Offline and installable (PWA)
 
-The app works with no internet connection. It is a static, fully client-side site (see "Architecture"), so a service worker (Workbox, via `vite-plugin-pwa`) saves the whole thing on the device the first time you open it: the interface, the renderer, the AVIF encoder, the fonts we host and the icons, about 10 MB uncompressed and ~4 MB over the wire. After that you can open it, edit, and export PNG, JPEG, WebP, AVIF and SVG with the network off. Your work is autosaved in the browser as before.
+The app works with no internet connection. It is a static, fully client-side site (see "Architecture"), so a service worker (Workbox, via `vite-plugin-pwa`) saves the whole thing on the device the first time you open it: the interface, the renderer, the AVIF encoder, the video and GIF encoders, the fonts we host and the icons, about 10 MB uncompressed and ~4 MB over the wire. After that you can open it, edit, and export PNG, JPEG, WebP, AVIF, SVG, MP4, WebM and GIF with the network off. Your work is autosaved in the browser as before.
 
 - **Install it**: Chrome/Edge offer an install button in the address bar and an *Install app* item in the toolbar's *Document* menu; on Safari use *Share → Add to Dock / Home Screen*. The toolbar shows an *Offline* badge when you have no connection.
 - **Updates** download quietly in the background. A toast then offers *Reload*; nothing changes until you press it, so an update never interrupts an edit.
@@ -111,5 +120,5 @@ The app works with no internet connection. It is a static, fully client-side sit
 
 - WebGPU is used when the browser provides it; otherwise the WebGL2 backend takes over (the toolbar badge shows which one is active).
 - Fonts: the interface uses [General Sans](https://www.fontshare.com/fonts/general-sans), loaded from Fontshare via the stylesheet link in `index.html` (system sans-serif until it arrives, or if it's blocked). Numeric readouts, hex codes and small labels use [JetBrains Mono](https://www.jetbrains.com/lp/mono/), self-hosted through `@fontsource-variable/jetbrains-mono`. To self-host General Sans instead, download it from Fontshare, add an `@font-face` for it in `src/index.css` and remove the two Fontshare `<link>` tags.
-- Very large exports allocate several full-size GPU textures. The tool caps exports at 8192 px per side and 36 MP.
+- Very large exports allocate several full-size GPU textures. The tool caps exports at 8192 px per side and 36 MP (video: 4096 px per side and 4K; GIF: 1920×1080 and 1000 frames). Video is encoded by the browser (WebCodecs), so which formats are offered depends on the browser and device; GIF works everywhere.
 - `navigator` APIs such as the eyedropper are used only where available.

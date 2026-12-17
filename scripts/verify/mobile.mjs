@@ -731,6 +731,75 @@ console.log('\n# export')
   check('long content scrolls inside the sheet instead of growing it', scrolls)
 }
 
+console.log('\n# video and GIF export')
+{
+  await page.evaluate(() => {
+    const gt = window.__gt
+    const st = gt.store.getState()
+    st.replaceSettings(gt.defaults())
+    st.setSize(240, 150)
+    st.setDuration(2)
+    gt.playback.setState({ playhead: 0, playing: false, selectedKey: null })
+  })
+  const showExport = async () => {
+    const tab = page.getByRole('tab', { name: 'Export' })
+    if ((await tab.getAttribute('aria-selected')) === 'true' && (await snapOf(page)) !== 'closed') return
+    await tab.tap()
+    await settle(page)
+    if ((await snapOf(page)) === 'closed') {
+      await tab.tap()
+      await settle(page)
+    }
+  }
+  await showExport()
+  await page.getByTestId('motion-panel').scrollIntoViewIfNeeded()
+  check('the Export tab has a Video & GIF section', await page.getByTestId('motion-panel').isVisible())
+  check('with nothing animated it says so and cannot download', (await page.getByTestId('motion-problem').isVisible()) && (await page.getByTestId('motion-download').isDisabled()))
+  await canvasClear(page, 'export tab with the Video & GIF section')
+
+  await page.evaluate(() => {
+    const gt = window.__gt
+    const st = gt.store.getState()
+    st.armProperty({ owner: 'layer', id: 'blue', field: 'x' }, { label: 'Position X', range: { min: -0.25, max: 1.25, step: 0.005 } })
+    gt.playback.setState({ playhead: 2 })
+    st.patchLayer('blue', { x: 0.1 })
+    gt.playback.setState({ playhead: 0 })
+  })
+  await settle(page)
+  await page.getByRole('button', { name: 'Animation format GIF' }).tap()
+  await page.getByRole('button', { name: 'GIF size 1×' }).tap()
+  await page.getByTestId('motion-download').scrollIntoViewIfNeeded()
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.getByTestId('motion-download').tap()])
+  const file = path.join(OUT_DIR, 'mobile-export.gif')
+  await dl.saveAs(file)
+  const gm = await sharp(file, { animated: true }).metadata()
+  check('a real animated GIF downloads from the phone UI', gm.format === 'gif' && gm.pages === 30 && gm.width === 240 && gm.pageHeight === 150 && gm.loop === 0, `${gm.format} ${gm.width}x${gm.pageHeight} pages ${gm.pages}`)
+
+  // The export belongs to the app, not to the panel: leaving the tab doesn't orphan or stop it.
+  await page.evaluate(() => {
+    const st = window.__gt.store.getState()
+    st.setDuration(30)
+    st.setFps(30)
+  })
+  await page.getByRole('button', { name: 'Animation format MP4' }).tap()
+  await page.getByTestId('motion-download').tap()
+  await page.getByTestId('motion-progress').waitFor({ timeout: 20_000 })
+  await canvasClear(page, 'export tab while exporting')
+  await page.getByRole('tab', { name: 'Colors' }).tap()
+  await settle(page, 1000)
+  await showExport()
+  const frameOf = async () => Number(/frame (\d+)/.exec(await page.getByTestId('motion-status').innerText())?.[1] ?? 0)
+  const f1 = await frameOf()
+  await settle(page, 1500)
+  const f2 = await frameOf()
+  check('switching tabs does not stop the export', (await page.getByTestId('motion-progress').isVisible()) && f2 > f1 && f1 > 0, `frame ${f1} -> ${f2}`)
+  await page.getByTestId('motion-cancel').scrollIntoViewIfNeeded()
+  await page.getByTestId('motion-cancel').tap()
+  await page.getByTestId('motion-download').waitFor({ timeout: 20_000 })
+  check('Cancel works on a phone too', (await page.getByTestId('motion-progress').count()) === 0)
+  await page.evaluate(() => window.__gt.store.getState().replaceSettings(window.__gt.defaults()))
+}
+
 // =============================================================================================
 // 10. On-screen keyboard (emulated by shrinking the viewport while a field has focus)
 // =============================================================================================

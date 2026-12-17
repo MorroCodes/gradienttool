@@ -774,6 +774,170 @@ await page.waitForFunction(() => window.__gt)
 const restored = await page.evaluate(() => window.__gt.store.getState().prefs.exportPrefs.format)
 check('an old saved "svg" format falls back to PNG', restored === 'png', restored)
 
+// --- video and GIF export (real downloads, decoded in the page / with sharp)
+await page.evaluate(() => {
+  const gt = window.__gt
+  const st = gt.store.getState()
+  st.replaceSettings(gt.defaults())
+  st.setSize(240, 150)
+  st.setDuration(2)
+  st.setFps(10)
+  gt.playback.setState({ playhead: 0, playing: false, selectedKey: null })
+})
+await page.waitForTimeout(300)
+check('a Video & GIF section sits between the image and SVG export', await page.getByTestId('motion-panel').isVisible())
+check('with nothing animated it says so and cannot download', (await page.getByTestId('motion-problem').isVisible()) && (await page.getByTestId('motion-download').isDisabled()))
+
+await page.evaluate(() => {
+  const gt = window.__gt
+  const st = gt.store.getState()
+  st.armProperty({ owner: 'layer', id: 'blue', field: 'x' }, { label: 'Position X', range: { min: -0.25, max: 1.25, step: 0.005 } })
+  gt.playback.setState({ playhead: 2 })
+  st.patchLayer('blue', { x: 0.1 })
+  gt.playback.setState({ playhead: 0 })
+})
+await page.waitForTimeout(300)
+check('once something is animated the download is available', !(await page.getByTestId('motion-download').isDisabled()) && (await page.getByTestId('motion-problem').count()) === 0)
+await page.getByRole('button', { name: 'Animation format MP4' }).click()
+check('the summary describes the clip: size, length, frames', (await page.getByTestId('motion-summary').innerText()).includes('240 × 150px · 2 s · 20 frames at 10 fps'), await page.getByTestId('motion-summary').innerText())
+
+const docBefore = JSON.stringify(await settings())
+const decodeVideo = (file, mime, times) =>
+  page.evaluate(
+    async ({ b64, mime, times }) => {
+      const video = document.createElement('video')
+      video.muted = true
+      video.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: mime }))
+      await new Promise((resolve, reject) => {
+        video.onloadeddata = resolve
+        video.onerror = () => reject(new Error(`video failed to load: ${video.error?.message}`))
+      })
+      const canvas = document.createElement('canvas')
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      // `seeked` can fire before the frame is ready to draw; an unpainted canvas stays transparent, a real frame is opaque.
+      const grab = async () => {
+        for (let attempt = 0; attempt < 60; attempt++) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height)
+          ctx.drawImage(video, 0, 0)
+          const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+          if (data[3] === 255) return Array.from(data)
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        throw new Error('the video never produced a frame')
+      }
+      const frames = []
+      for (const t of times) {
+        await new Promise((resolve) => {
+          video.onseeked = resolve
+          video.currentTime = t
+        })
+        frames.push(await grab())
+      }
+      return { width: video.videoWidth, height: video.videoHeight, duration: video.duration, frames }
+    },
+    { b64: fs.readFileSync(file).toString('base64'), mime, times },
+  )
+
+for (const [label, ext, mime] of [
+  ['WebM', 'webm', 'video/webm'],
+  ['MP4', 'mp4', 'video/mp4'],
+]) {
+  await page.getByRole('button', { name: `Animation format ${label}` }).click()
+  const file = await saveDownload(() => page.getByTestId('motion-download').click())
+  check(`${label} is named after its size`, path.basename(file) === `gradient-240x150.${ext}`, path.basename(file))
+  // Frame i is shown for [i/fps, (i+1)/fps): sample the middle of frames 0, 10 and 19.
+  const decoded = await decodeVideo(file, mime, [0.05, 1.05, 1.95])
+  check(`${label} plays: 240 x 150, 2 s`, decoded.width === 240 && decoded.height === 150 && Math.abs(decoded.duration - 2) < 0.15, `${decoded.width}x${decoded.height} ${decoded.duration}s`)
+  const first = await pictureAt(0)
+  const middle = await pictureAt(1)
+  check(`${label} frames follow the animation`, meanDiff(decoded.frames[0], decoded.frames[1]) > 1 && meanDiff(decoded.frames[1], decoded.frames[2]) > 1)
+  // Lossy encoding and the RGB-to-YUV round trip, so a tolerance rather than equality.
+  const d0 = meanDiff(decoded.frames[0], first)
+  const d1 = meanDiff(decoded.frames[1], middle)
+  check(`${label} frames match what the preview renders at that time`, d0 < 6 && d1 < 6, `diff ${d0.toFixed(2)}, ${d1.toFixed(2)}`)
+  check(`${label} frame 10 is not just frame 0 (the picture really moved)`, meanDiff(decoded.frames[1], first) > d1 + 1)
+}
+
+check('exporting leaves the document and the playhead alone', JSON.stringify(await settings()) === docBefore && (await playhead()) === 0)
+
+// GIF
+await page.getByRole('button', { name: 'Animation format GIF' }).click()
+check('GIF has its own size, frame rate and dithering, and no quality slider', (await page.getByRole('button', { name: /^GIF size/ }).count()) === 3 && (await page.getByRole('button', { name: /^GIF frame rate/ }).count()) === 6 && (await page.getByRole('checkbox', { name: /Dither/ }).count()) === 1 && (await page.getByLabel('Video quality value').count()) === 0)
+await page.getByRole('button', { name: 'GIF size 1×' }).click()
+await page.getByRole('button', { name: 'GIF frame rate 15' }).click()
+check('the GIF summary follows its own frame rate', (await page.getByTestId('motion-summary').innerText()).includes('240 × 150px · 2 s · 30 frames at 15 fps'), await page.getByTestId('motion-summary').innerText())
+const gifFile = await saveDownload(() => page.getByTestId('motion-download').click())
+const gifBytes = fs.readFileSync(gifFile)
+const gm = await sharp(gifFile, { animated: true }).metadata()
+const gifTotalMs = (gm.delay ?? []).reduce((a, b) => a + b, 0)
+check('GIF: 30 frames of 240 x 150 that loop forever', gm.format === 'gif' && gm.width === 240 && gm.pageHeight === 150 && gm.pages === 30 && gm.loop === 0, `${gm.format} ${gm.width}x${gm.pageHeight} pages ${gm.pages} loop ${gm.loop}`)
+check('GIF: the delays add up to the 2 s timeline (no drift from rounding to 1/100 s)', gifTotalMs === 2000, `${gifTotalMs} ms`)
+const gifRaw = await sharp(gifFile, { animated: true, pages: -1 }).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+const gifFrame = (i) => Array.from(gifRaw.data.subarray(i * 240 * 150 * 4, (i + 1) * 240 * 150 * 4))
+const gifFirst = gifFrame(0)
+const gifLast = gifFrame(29)
+const g0 = meanDiff(gifFirst, await pictureAt(0))
+const g29 = meanDiff(gifLast, await pictureAt(29 / 15))
+check('GIF frames match what the preview renders at that time', g0 < 12 && g29 < 12, `diff ${g0.toFixed(2)}, ${g29.toFixed(2)}`)
+check('GIF frames follow the animation', meanDiff(gifFirst, gifLast) > 1)
+const noDither = await (async () => {
+  await page.getByRole('checkbox', { name: /Dither/ }).click()
+  return saveDownload(() => page.getByTestId('motion-download').click())
+})()
+check('turning dithering off changes the GIF', !fs.readFileSync(noDither).equals(gifBytes))
+await page.getByRole('checkbox', { name: /Dither/ }).click()
+
+// progress, cancel, and what is locked while exporting
+await page.evaluate(() => {
+  const gt = window.__gt
+  gt.store.getState().setDuration(30)
+  gt.store.getState().setFps(30)
+  gt.playback.setState({ playhead: 1, playing: true })
+})
+await page.getByRole('button', { name: 'Animation format MP4' }).click()
+let downloaded = false
+page.on('download', () => (downloaded = true))
+await page.getByTestId('motion-download').click()
+await page.getByTestId('motion-progress').waitFor({ timeout: 20_000 })
+await page.waitForFunction(() => /Rendering frame [1-9]/.test(document.querySelector('[data-testid=motion-status]')?.textContent ?? ''), null, { timeout: 20_000 })
+check('while exporting: the progress shows frame n of N', /Rendering frame \d+ of 900/.test(await page.getByTestId('motion-status').innerText()), await page.getByTestId('motion-status').innerText())
+check('while exporting: playback is paused', (await page.evaluate(() => window.__gt.playback.getState().playing)) === false)
+check('while exporting: the other downloads and the format are locked', (await page.getByTestId('download').isDisabled()) && (await page.getByTestId('download-svg').isDisabled()) && (await page.getByRole('button', { name: 'Animation format GIF' }).isDisabled()))
+await page.getByTestId('motion-cancel').click()
+await page.getByTestId('motion-download').waitFor({ timeout: 20_000 })
+await page.waitForTimeout(500)
+check('cancel stops the export without a download', !downloaded && (await page.getByTestId('motion-progress').count()) === 0)
+check('and everything is unlocked again', !(await page.getByTestId('download').isDisabled()) && !(await page.getByTestId('motion-download').isDisabled()))
+
+// cancelling a GIF stops its encoder worker too, and the next export starts clean
+await page.getByRole('button', { name: 'Animation format GIF' }).click()
+await page.getByRole('button', { name: 'GIF frame rate 15' }).click()
+await page.getByTestId('motion-download').click()
+await page.waitForFunction(() => /Rendering frame [1-9]/.test(document.querySelector('[data-testid=motion-status]')?.textContent ?? ''), null, { timeout: 20_000 })
+check('while a GIF is exporting its encoder worker is running', page.workers().some((w) => /gif\.worker/.test(w.url())))
+await page.getByTestId('motion-cancel').click()
+await page.getByTestId('motion-download').waitFor({ timeout: 20_000 })
+await page.waitForTimeout(500)
+check('cancelling a GIF stops its worker and downloads nothing', !downloaded && !page.workers().some((w) => /gif\.worker/.test(w.url())))
+
+// a transparent background is flattened (video and GIF have no alpha channel here)
+await page.evaluate(() => {
+  const gt = window.__gt
+  const st = gt.store.getState()
+  st.setDuration(1)
+  // With every colour hidden the picture is nothing but background: transparent, so the flattened clip must be the background colour.
+  for (const layer of st.settings.layers) st.patchLayer(layer.id, { visible: false })
+  st.patchBackground({ hex: '#336699', transparent: true })
+})
+check('a transparent background is called out: the colour is used instead', /No transparency in GIF/.test(await page.getByTestId('motion-panel').innerText()))
+const flat = await sharp(await saveDownload(() => page.getByTestId('motion-download').click())).ensureAlpha().raw().toBuffer()
+const px = (x, y) => Array.from(flat.subarray((y * 240 + x) * 4, (y * 240 + x) * 4 + 4))
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 10)
+check('and the exported GIF shows the background colour where it was transparent', near(px(5, 5), [51, 102, 153, 255]) && near(px(120, 75), [51, 102, 153, 255]), `${px(5, 5)} / ${px(120, 75)}`)
+await page.evaluate(() => window.__gt.store.getState().replaceSettings(window.__gt.defaults()))
+
 // Screenshots of the canvas are only meaningful on the WebGL2 backend (see lib.mjs).
 await page.screenshot({ path: path.join(outDir, `final-${backend}.png`) })
 check('no console errors', errors.length === 0, errors.slice(0, 3).join(' | '))

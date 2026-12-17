@@ -21,7 +21,7 @@ export function CanvasSheet() {
 export function ExportSheet() {
   return (
     <div className="pb-6">
-      <SheetTitle title="Export" hint="Download the image at full resolution." />
+      <SheetTitle title="Export" hint="Download an image, or the animation as a video or GIF." />
       <div className="px-4 pt-1" data-testid="export-sidebar">
         <ExportPanel />
       </div>

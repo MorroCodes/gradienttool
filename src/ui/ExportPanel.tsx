@@ -3,8 +3,8 @@ import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { FLATTENS_ALPHA } from '@/export/encode'
+import { useMotionJob } from '@/export/motionJob'
 import { exportImage, exportSvg, type ExportOutcome, type ExportPhase } from '@/export/exportImage'
 import { exportSize } from '@/export/size'
 import { droppedByNativeSvg } from '@/export/svg'
@@ -12,34 +12,15 @@ import { getMaxTextureSize, getRenderer } from '@/gl/renderer'
 import { useStore } from '@/state/store'
 import { RASTER_FORMATS, type RasterFormat } from '@/state/types'
 import { SelectField, SliderField } from './bound'
+import { MotionExport } from './MotionExport'
+import { reportSuccess } from './reportExport'
+import { Segmented } from './Segmented'
 
 const FORMAT_LABELS: Record<RasterFormat, string> = { png: 'PNG', jpeg: 'JPEG', webp: 'WebP', avif: 'AVIF' }
 const LOSSY: readonly RasterFormat[] = ['jpeg', 'webp', 'avif']
 const SCALES = [1, 2, 3, 4]
 
-function Segmented({ value, options, onChange, label }: { value: string; options: { value: string; label: string }[]; onChange: (v: string) => void; label: string }) {
-  return (
-    <ToggleGroup aria-label={label} value={[value]} onValueChange={(v) => v[0] && onChange(v[0])} variant="outline" size="sm" spacing={0} className="w-full">
-      {options.map((o) => (
-        <ToggleGroupItem key={o.value} value={o.value} aria-label={`${label} ${o.label}`} className="flex-1 text-xs">
-          {o.label}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  )
-}
-
 const megapixels = (w: number, h: number) => (w * h) / 1e6
-const formatBytes = (bytes: number) => (bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.round(bytes / 1e3)} KB`)
-
-function reportSuccess(out: ExportOutcome) {
-  toast.success(`Saved ${out.filename}`, {
-    description: [`${out.width} × ${out.height}px · ${formatBytes(out.bytes)}`, out.limited ? 'Reduced to fit GPU limits.' : '', out.dropped.length ? `Not in the SVG: ${out.dropped.join(', ')}.` : '']
-      .filter(Boolean)
-      .join(' '),
-  })
-}
-
 type Job = 'image' | 'svg'
 
 export function ExportPanel() {
@@ -48,6 +29,7 @@ export function ExportPanel() {
   const patchExport = useStore((s) => s.patchExport)
   const [job, setJob] = useState<Job | null>(null)
   const [phase, setPhase] = useState<ExportPhase>('rendering')
+  const animating = useMotionJob((s) => s.running)
 
   const { format, quality, scale, svgMode } = prefs
   const renderer = getRenderer()
@@ -97,11 +79,15 @@ export function ExportPanel() {
             AVIF files are small, but encoding takes longer than the other formats.
           </p>
         )}
-        <Button onClick={() => run('image', exportImage)} disabled={job !== null} className="w-full" data-testid="download">
+        <Button onClick={() => run('image', exportImage)} disabled={job !== null || animating} className="w-full" data-testid="download">
           {job === 'image' ? <Loader2Icon className="animate-spin" data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
           {job === 'image' ? busyLabel(FORMAT_LABELS[format]) : `Download ${FORMAT_LABELS[format]}`}
         </Button>
       </section>
+
+      <Separator />
+
+      <MotionExport busy={job !== null} />
 
       <Separator />
 
@@ -130,7 +116,7 @@ export function ExportPanel() {
             A pixel-perfect image wrapped in an SVG. Not scalable: it renders at the scale chosen above ({size.width} × {size.height}px).
           </p>
         )}
-        <Button variant="outline" onClick={() => run('svg', exportSvg)} disabled={job !== null} className="w-full" data-testid="download-svg">
+        <Button variant="outline" onClick={() => run('svg', exportSvg)} disabled={job !== null || animating} className="w-full" data-testid="download-svg">
           {job === 'svg' ? <Loader2Icon className="animate-spin" data-icon="inline-start" /> : <DownloadIcon data-icon="inline-start" />}
           {job === 'svg' ? busyLabel('SVG') : 'Download SVG'}
         </Button>

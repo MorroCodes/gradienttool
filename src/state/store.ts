@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { isAnimatableField, isHexValue } from './animatable'
 import { clampTime, dropOrphanTracks, evaluateTrack, findTrack, keyNear, moveKey, removeKey, roundTime, roundToStep, setKeyEase, setKeyValue, tracksOf, writeKey } from './animation'
 import { createDefaultSettings, makeEffect, makeLayer, uid } from './defaults'
-import { DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings, normalizeSnapPrefs } from './normalize'
+import { DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeMotionPrefs, normalizeSettings, normalizeSnapPrefs } from './normalize'
 import { usePlayback } from './playback'
 import {
   DEFAULT_EASING,
@@ -19,6 +19,7 @@ import {
   type EffectParams,
   type EffectType,
   type ExportPrefs,
+  type MotionPrefs,
   type PreviewQuality,
   type Settings,
   type SnapPrefs,
@@ -171,6 +172,7 @@ interface State {
   setQuality: (q: QualitySetting) => void
   setResolvedQuality: (q: PreviewQuality) => void
   patchExport: (partial: Partial<ExportPrefs>) => void
+  patchMotion: (partial: Partial<MotionPrefs>) => void
   setSnap: (partial: Partial<SnapPrefs>) => void
   setBenchmark: (b: BenchmarkState) => void
   setBackend: (b: 'webgpu' | 'webgl' | 'unknown') => void
@@ -496,6 +498,7 @@ export const useStore = create<State>((set, get) => {
     setQuality: (quality) => set((st) => ({ prefs: { ...st.prefs, quality } })),
     setResolvedQuality: (resolvedQuality) => set((st) => ({ prefs: { ...st.prefs, resolvedQuality } })),
     patchExport: (partial) => set((st) => ({ prefs: { ...st.prefs, exportPrefs: { ...st.prefs.exportPrefs, ...partial } } })),
+    patchMotion: (partial) => set((st) => ({ prefs: { ...st.prefs, exportPrefs: { ...st.prefs.exportPrefs, motion: normalizeMotionPrefs({ ...st.prefs.exportPrefs.motion, ...partial }) } } })),
     setSnap: (partial) => set((st) => ({ prefs: { ...st.prefs, snap: normalizeSnapPrefs({ ...st.prefs.snap, ...partial }) } })),
     setBenchmark: (benchmark) => set({ benchmark }),
     setBackend: (backend) => set({ backend }),

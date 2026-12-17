@@ -7,7 +7,7 @@
  * Serves dist/ itself on a free port. Proves, with real browser behaviour:
  *   - the web app manifest is valid and its icons exist at the declared sizes
  *   - the service worker installs and precaches the app
- *   - the app loads, renders and EXPORTS (PNG and AVIF, which needs the WASM worker) with the network switched off
+ *   - the app loads, renders and EXPORTS (PNG, AVIF which needs the WASM worker, SVG, and a GIF, WebM and MP4 clip) with the network switched off
  *   - an updated service worker shows an update prompt and only takes over when the user asks
  *   - the hot-linked Fontshare font is cached at runtime (tested against a local stand-in for Fontshare,
  *     see below) and is still there offline
@@ -104,7 +104,7 @@ const precached = await page.evaluate(async () => {
   for (const n of names) if (/precache/.test(n)) urls.push(...(await (await caches.open(n)).keys()).map((r) => new URL(r.url).pathname))
   return urls
 })
-check('precache holds the app shell, renderer chunk, phone layout and AVIF WASM', ['/index.html', 'Scene-', 'MobileApp-', 'avif_enc-', '.wasm', 'avif.worker'].every((part) => precached.some((u) => u.includes(part))), `${precached.length} entries`)
+check('precache holds the app shell, renderer chunk, phone layout, AVIF WASM and the video and GIF encoders', ['/index.html', 'Scene-', 'MobileApp-', 'avif_enc-', '.wasm', 'avif.worker', 'video-', 'gif.worker'].every((part) => precached.some((u) => u.includes(part))), `${precached.length} entries`)
 
 const generalSansLoaded = () => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'General Sans' && f.status === 'loaded'))
 await page.waitForFunction(() => [...document.fonts].some((f) => f.family.replace(/["']/g, '') === 'General Sans' && f.status === 'loaded'), null, { timeout: 15_000 })
@@ -156,6 +156,24 @@ await page.getByRole('combobox', { name: 'SVG type' }).click()
 await page.getByRole('option', { name: 'Vector approximation' }).click()
 const svg = fs.readFileSync(await download(() => page.getByTestId('download-svg').click(), 'offline-svg'), 'utf8')
 check('SVG export works offline', svg.startsWith('<svg'))
+
+// Video and GIF: the muxer chunk and the GIF worker must be precached too. (No dev hook in a production build, so the
+// animation is set up through the UI: one clock, a short clip, the smallest GIF.)
+await page.getByRole('button', { name: 'Animate Position X' }).first().click()
+await page.getByLabel('Duration value').fill('1')
+await page.getByLabel('Duration value').press('Enter')
+await page.getByRole('button', { name: 'Animation format GIF' }).click()
+await page.getByRole('button', { name: 'GIF size 0.25×' }).click()
+await page.getByRole('button', { name: 'GIF frame rate 10' }).click()
+const gif = await download(() => page.getByTestId('motion-download').click(), 'offline-gif')
+const gm = await sharp(gif, { animated: true }).metadata()
+check('GIF export works offline (encoder worker served from cache)', gm.format === 'gif' && gm.pages === 10 && gm.loop === 0, `${gm.format} ${gm.pages} frames`)
+await page.getByRole('button', { name: 'Animation format WebM' }).click()
+const webm = fs.readFileSync(await download(() => page.getByTestId('motion-download').click(), 'offline-webm'))
+check('WebM export works offline', webm.length > 1000 && webm.readUInt32BE(0) === 0x1a45dfa3, `${webm.length} bytes`)
+await page.getByRole('button', { name: 'Animation format MP4' }).click()
+const mp4 = fs.readFileSync(await download(() => page.getByTestId('motion-download').click(), 'offline-mp4'))
+check('MP4 export works offline', mp4.length > 1000 && mp4.subarray(4, 8).toString('latin1') === 'ftyp', `${mp4.length} bytes`)
 check('nothing from this origin failed to load while offline', failedSameOrigin.length === 0, failedSameOrigin.slice(0, 3).join(' | '))
 
 // ---- updates ----------------------------------------------------------------------------------

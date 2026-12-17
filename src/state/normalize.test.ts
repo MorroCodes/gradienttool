@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultSettings, createTimeline } from './defaults'
-import { clampSize, DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings, normalizeSnapPrefs, parseHex } from './normalize'
-import { MAX_PIXELS, MAX_SIZE, MAX_TRACKS, MIN_SIZE, type Effect, type Settings, type Track } from './types'
+import { clampSize, DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeMotionPrefs, normalizeSettings, normalizeSnapPrefs, parseHex } from './normalize'
+import { DEFAULT_MOTION, MAX_PIXELS, MAX_SIZE, MAX_TRACKS, MIN_SIZE, type Effect, type Settings, type Track } from './types'
 
 describe('parseHex', () => {
   it('accepts 6-digit, 3-digit and prefix-less colours', () => {
@@ -149,7 +149,7 @@ describe('normalizeExportPrefs', () => {
 
   it('keeps valid choices, including AVIF', () => {
     const p = normalizeExportPrefs({ format: 'avif', quality: 0.5, scale: 3, svgMode: 'embedded' })
-    expect(p).toEqual({ format: 'avif', quality: 0.5, scale: 3, svgMode: 'embedded' })
+    expect(p).toEqual({ format: 'avif', quality: 0.5, scale: 3, svgMode: 'embedded', motion: DEFAULT_MOTION })
   })
 
   it('replaces the retired svg image format with PNG', () => {
@@ -256,5 +256,27 @@ describe('normalizeSnapPrefs', () => {
     expect(normalizeSnapPrefs({ enabled: false, perSecond: 4 })).toEqual({ enabled: false, perSecond: 4 })
     expect(normalizeSnapPrefs({ enabled: 'no', perSecond: 7 })).toEqual({ enabled: true, perSecond: 10 })
     expect(normalizeSnapPrefs({ perSecond: 1000 }).perSecond).toBe(10)
+  })
+})
+
+describe('normalizeMotionPrefs', () => {
+  it('starts with MP4 at the document size, and GIFs at half size, 15 fps, dithered', () => {
+    expect(normalizeMotionPrefs(undefined)).toEqual({ format: 'mp4', quality: 0.8, videoScale: 1, gifScale: 0.5, gifFps: 15, gifDither: true })
+    expect(normalizeMotionPrefs(7)).toEqual(DEFAULT_MOTION)
+  })
+
+  it('keeps what the panel offers and drops everything else', () => {
+    expect(normalizeMotionPrefs({ format: 'gif', quality: 0.4, videoScale: 2, gifScale: 0.25, gifFps: 25, gifDither: false })).toEqual({ format: 'gif', quality: 0.4, videoScale: 2, gifScale: 0.25, gifFps: 25, gifDither: false })
+    const bad = normalizeMotionPrefs({ format: 'avi', quality: 'high', videoScale: 3, gifScale: 2, gifFps: 17, gifDither: 'yes' })
+    expect(bad).toEqual(DEFAULT_MOTION)
+  })
+
+  it('clamps the quality', () => {
+    expect(normalizeMotionPrefs({ quality: 9 }).quality).toBe(1)
+    expect(normalizeMotionPrefs({ quality: -1 }).quality).toBe(0.1)
+  })
+
+  it('is what old saved export preferences, which have no motion section, get', () => {
+    expect(normalizeExportPrefs({ format: 'webp', quality: 0.7, scale: 2, svgMode: 'native' }).motion).toEqual(DEFAULT_MOTION)
   })
 })

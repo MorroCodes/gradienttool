@@ -7,6 +7,7 @@ import { useStore } from '@/state/store'
 import { runBenchmark, readDeviceHints } from './benchmark'
 import { GradientEngine, configureRenderer } from './engine'
 import { registerRenderer } from './renderer'
+import { FrameRenderer } from '@/export/frames'
 import { renderPixels } from '@/export/raster'
 import { PRESETS, createDefaultSettings, makeEffect } from '@/state/defaults'
 import { buildSvg } from '@/export/svg'
@@ -40,7 +41,7 @@ function EngineDriver() {
     engine.current = e
     registerRenderer(gl)
     if (import.meta.env.DEV) {
-      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, playback: usePlayback, resolveSettings, renderPixels, defaults: createDefaultSettings, buildSvg, makeEffect, presets: PRESETS }
+      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, playback: usePlayback, resolveSettings, renderPixels, FrameRenderer, defaults: createDefaultSettings, buildSvg, makeEffect, presets: PRESETS }
     }
     useStore.getState().setBackend(readDeviceHints(gl).backend)
     invalidate()
