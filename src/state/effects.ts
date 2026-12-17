@@ -1,6 +1,7 @@
 import type { Effect, EffectType, Settings } from './types'
 
-export const enabledEffects = (s: Pick<Settings, 'effects'>): Effect[] => s.effects.filter((e) => e.enabled)
+/** The effects that are actually applied: enabled ones, unless the whole stack is hidden. */
+export const enabledEffects = (s: Pick<Settings, 'effects'> & { effectsHidden?: boolean }): Effect[] => (s.effectsHidden ? [] : s.effects.filter((e) => e.enabled))
 
 /**
  * Effects that only move coordinates. At the very top of the stack they are evaluated inside the

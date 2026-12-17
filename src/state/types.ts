@@ -220,6 +220,8 @@ export interface Settings {
   layers: ColorLayer[]
   /** Applied in order, first entry nearest the gradient. */
   effects: Effect[]
+  /** Master switch: when on, no effect is applied (preview, export and SVG alike), but each keeps its own `enabled` flag. */
+  effectsHidden: boolean
 }
 
 export const MIN_SIZE = 64

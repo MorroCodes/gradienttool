@@ -97,6 +97,42 @@ describe('effect stack', () => {
     expect(kinds()).toEqual(['warp2d', 'glow', 'grain'])
   })
 
+  it('hides and shows the whole stack as one undoable step each, keeping every effect as it was', () => {
+    const before = useStore.getState().settings.effects
+    useStore.getState().setEffectsHidden(true)
+    useStore.getState().setEffectsHidden(false)
+    useStore.getState().setEffectsHidden(true)
+    const s = useStore.getState()
+    expect(s.settings.effectsHidden).toBe(true)
+    expect(s.settings.effects).toBe(before)
+    expect(s.past).toHaveLength(3)
+    s.undo()
+    expect(useStore.getState().settings.effectsHidden).toBe(false)
+  })
+
+  it('does nothing when the stack is already in the requested state', () => {
+    useStore.getState().setEffectsHidden(false)
+    expect(useStore.getState().past).toHaveLength(0)
+  })
+
+  it('keeps individually switched-off effects off when the stack comes back', () => {
+    useStore.getState().patchEffect('fx-glow', { enabled: false })
+    useStore.getState().setEffectsHidden(true)
+    useStore.getState().setEffectsHidden(false)
+    expect(useStore.getState().settings.effects.map((e) => e.enabled)).toEqual([true, false, true])
+  })
+
+  it('shows a hidden stack again when an effect is added or duplicated, since you add it to see it', () => {
+    useStore.getState().setEffectsHidden(true)
+    useStore.getState().addEffect('lens')
+    expect(useStore.getState().settings.effectsHidden).toBe(false)
+    useStore.getState().setEffectsHidden(true)
+    useStore.getState().duplicateEffect('fx-glow')
+    expect(useStore.getState().settings.effectsHidden).toBe(false)
+    useStore.getState().undo()
+    expect(useStore.getState().settings.effectsHidden).toBe(true)
+  })
+
   it('toggles enabled without touching order', () => {
     useStore.getState().patchEffect('fx-warp', { enabled: false })
     expect(useStore.getState().settings.effects[0].enabled).toBe(false)

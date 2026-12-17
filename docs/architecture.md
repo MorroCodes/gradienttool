@@ -9,11 +9,13 @@ Everything the user can change that belongs to the *document* is one plain, seri
 ```ts
 Settings { version: 2, width, height, background {hex, transparent}, blendSpace, seed,
            layers: ColorLayer[],      // bottom to top
-           effects: Effect[] }        // applied first to last
+           effects: Effect[],         // applied first to last
+           effectsHidden: boolean }   // master switch: apply none of them (each keeps its own `enabled`)
 ```
 
 - **`ColorLayer`**: a free-floating gradient blob: `hex`, `x`/`y` (0..1 of the artboard, top-left origin), `size` (fraction of artboard *height*), `feather`, `opacity`, `blend`, `shape` (`radial | linear | conic | reflected | diamond`) and shape parameters (`aspect`, `angle`, `sweep`). Every shape is a distance function `t` (0 at the centre, 1 at the edge); alpha is `1 - smoothstep(1 - feather, 1, t)`, so feather behaves the same everywhere. Conic is symmetric about its direction so a full sweep has no seam.
 - **`Effect<K>`**: `{ id, kind: K } & EffectParams[K]`, a discriminated union over the ten effect kinds. Each carries its own `enabled`. The list may contain any kind any number of times; order is meaningful.
+- **Hiding the whole stack** is a document setting (`effectsHidden`), not UI state, so it is undoable, saved, shared and **applies to export**: what you see is what you download. It is read in exactly one place, `enabledEffects()` in `state/effects.ts`, which the engine (passes and `effectAt` positions), the SVG export and its "not included" list all use; with it on they see an empty stack, so the topology key, folded warps and everything else need no special case. Adding or duplicating an effect turns it back off (you add one to see it). Don't filter `effect.enabled` yourself anywhere that renders or exports.
 - UI-only state (selected layer, which effect cards are open, panel visibility, benchmark status) and preferences (preview quality, export options) live in the store but **not** in `Settings`, so they are not undoable, not exported and not shared.
 
 `state/defaults.ts` holds `EFFECT_DEFAULTS` (what a freshly added effect starts with), `makeEffect/makeLayer`, the default document (Sunset Glow) and the presets.
@@ -53,7 +55,7 @@ Stack = linear premultiplied half-float. Halftone/dither/grain read it as straig
 
 ### Backends
 
-TSL compiles to WGSL (WebGPU) or GLSL (WebGL2) from the same graph. Both backends were compared pixel for pixel across 33 stacks (`scripts/verify/parity.mjs`); remaining differences are ≤ 1/255. `Scene.tsx` creates the renderer with R3F's async `gl` factory (`WebGPURenderer.init()`); three falls back to WebGL2 by itself when WebGPU is unavailable, or when `?backend=webgl` forces it. R3F runs `frameloop="demand"`; `EngineDriver` renders in a priority-1 `useFrame` (which stops R3F rendering its own empty scene) and invalidates on store changes.
+TSL compiles to WGSL (WebGPU) or GLSL (WebGL2) from the same graph. Both backends were compared pixel for pixel across 36 stacks (`scripts/verify/parity.mjs`); remaining differences are ≤ 1/255. `Scene.tsx` creates the renderer with R3F's async `gl` factory (`WebGPURenderer.init()`); three falls back to WebGL2 by itself when WebGPU is unavailable, or when `?backend=webgl` forces it. R3F runs `frameloop="demand"`; `EngineDriver` renders in a priority-1 `useFrame` (which stops R3F rendering its own empty scene) and invalidates on store changes.
 
 ## 3. Preview resolution (`gl/quality.ts`, `gl/benchmark.ts`, `hooks/useAdaptiveInteraction.ts`)
 

@@ -79,6 +79,13 @@ describe('normalizeSettings', () => {
     expect((s.effects[2] as Effect<'fluted'>).count).toBe(40)
   })
 
+  it('keeps the effects switch, and treats anything but true as off', () => {
+    expect(normalizeSettings({ effectsHidden: true }).effectsHidden).toBe(true)
+    expect(normalizeSettings({}).effectsHidden).toBe(false)
+    expect(normalizeSettings({ effectsHidden: 'yes' }).effectsHidden).toBe(false)
+    expect(normalizeSettings({ effects: [{ id: 'g', kind: 'glow' }], effectsHidden: true }).effects).toHaveLength(1)
+  })
+
   it('fills in missing lens fields from the defaults and keeps valid ones', () => {
     const s = normalizeSettings({ effects: [{ id: 'l', kind: 'lens', amount: -0.6, cx: 'left', repeat: false }] })
     expect(s.effects).toHaveLength(1)

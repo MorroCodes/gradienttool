@@ -20,6 +20,7 @@ import {
   Warp2DPanel,
   Warp3DPanel,
 } from './EffectPanels'
+import { EffectsHiddenNotice, EffectsVisibilityToggle } from './EffectsVisibility'
 
 const DRAG_TYPE = 'application/x-gradient-effect'
 
@@ -149,6 +150,7 @@ function EffectCard({ effect, index, name, count }: { effect: Effect; index: num
 
 export function EffectsPanel() {
   const effects = useStore((s) => s.settings.effects)
+  const hidden = useStore((s) => s.settings.effectsHidden)
   const addEffect = useStore((s) => s.addEffect)
   const names = effectNames(effects)
 
@@ -156,21 +158,28 @@ export function EffectsPanel() {
     <section className="border-b px-4 py-3" data-testid="effects-panel" aria-label="Effects">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-medium">Effects</h2>
-        <DropdownMenu>
-          <DropdownMenuTrigger className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))} data-testid="add-effect">
-            <PlusIcon /> Add effect
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {EFFECT_TYPES.map((type) => (
-              <DropdownMenuItem key={type} onClick={() => addEffect(type)}>
-                {EFFECT_LABELS[type]}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="flex items-center gap-1.5">
+          <EffectsVisibilityToggle />
+          <DropdownMenu>
+            <DropdownMenuTrigger className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))} data-testid="add-effect">
+              <PlusIcon /> Add effect
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {EFFECT_TYPES.map((type) => (
+                <DropdownMenuItem key={type} onClick={() => addEffect(type)}>
+                  {EFFECT_LABELS[type]}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
-      <p className="mt-1 mb-3 text-[11px] text-muted-foreground">Applied from top to bottom. Drag to reorder; add an effect more than once if you like.</p>
-      <div className="grid gap-2">
+      {hidden ? (
+        <EffectsHiddenNotice className="mt-2 mb-3" />
+      ) : (
+        <p className="mt-1 mb-3 text-[11px] text-muted-foreground">Applied from top to bottom. Drag to reorder; add an effect more than once if you like.</p>
+      )}
+      <div className={cn('grid gap-2 transition-opacity', hidden && 'opacity-60')} data-testid="effect-list">
         {effects.map((effect, i) => (
           <EffectCard key={effect.id} effect={effect} index={i} name={names[i]} count={effects.length} />
         ))}

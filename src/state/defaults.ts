@@ -65,6 +65,7 @@ export const createDefaultSettings = (): Settings => ({
     makeLayer({ id: 'yellow', hex: '#ffd23f', x: 0.58, y: 0.98, size: 0.55, feather: 1, blend: 'screen', aspect: 1.7 }),
   ],
   effects: [makeEffect('warp2d', {}, 'fx-warp'), makeEffect('glow', {}, 'fx-glow'), makeEffect('grain', {}, 'fx-grain')],
+  effectsHidden: false,
 })
 
 const layers = (...l: Partial<ColorLayer>[]) => l.map((p) => makeLayer(p))

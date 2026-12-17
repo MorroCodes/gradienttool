@@ -114,6 +114,7 @@ interface State {
   patchEffect: <T extends EffectType>(id: string, partial: Partial<EffectParams[T]>) => void
   removeEffect: (id: string) => void
   duplicateEffect: (id: string) => void
+  setEffectsHidden: (hidden: boolean) => void
   moveEffect: (id: string, toIndex: number) => void
   toggleEffectExpanded: (id: string) => void
   patchBackground: (partial: Partial<Settings['background']>) => void
@@ -184,7 +185,8 @@ export const useStore = create<State>((set, get) => {
       const effect = makeEffect(type)
       const effects = [...s.effects]
       effects.splice(index ?? effects.length, 0, effect)
-      commit({ ...s, effects }, `addfx:${effect.id}`)
+      // A new effect is added to be seen, so adding one brings a hidden stack back.
+      commit({ ...s, effects, effectsHidden: false }, `addfx:${effect.id}`)
       set((st) => ({ expandedEffects: { ...st.expandedEffects, [effect.id]: true } }))
       return effect.id
     },
@@ -206,8 +208,14 @@ export const useStore = create<State>((set, get) => {
       const copy = { ...s.effects[idx], id: uid() } as Effect
       const effects = [...s.effects]
       effects.splice(idx + 1, 0, copy)
-      commit({ ...s, effects }, `dupfx:${copy.id}`)
+      commit({ ...s, effects, effectsHidden: false }, `dupfx:${copy.id}`)
       set((st) => ({ expandedEffects: { ...st.expandedEffects, [copy.id]: true } }))
+    },
+    setEffectsHidden: (hidden) => {
+      const s = get().settings
+      if (s.effectsHidden === hidden) return
+      // Each toggle is its own undo step, even when clicked quickly.
+      commit({ ...s, effectsHidden: hidden }, `fxhidden:${uid()}`)
     },
     moveEffect: (id, toIndex) => {
       const s = get().settings

@@ -3,6 +3,7 @@
  *   1. WebGPU and WebGL2 produce (almost) identical pixels for a spread of effect stacks.
  *   2. Effect order and repeats actually change the picture.
  *   3. A warp or lens at the top of the stack (folded into the gradient) matches the same effect run as a post-pass.
+ *   4. A hidden effect stack renders exactly like an empty one (also when its first effects would have been folded).
  *
  *   node parity.mjs [--out DIR] [--sheet]
  * With --out, every render is written as a PNG; with --sheet a contact sheet per backend is built too.
@@ -53,6 +54,10 @@ const CASES = {
   'fold-globe': { effects: [['lens', { amount: 0.9, zoom: 0.7, repeat: false, cx: 0.4, cy: 0.55 }]] },
   'post-globe': { effects: [['grain', { amount: 0 }], ['lens', { amount: 0.9, zoom: 0.7, repeat: false, cx: 0.4, cy: 0.55 }]] },
   'fold-lens': { effects: [['lens', { amount: 0.8, cx: 0.35, cy: 0.6 }]] },
+  // The stack master switch: these must come out identical to `empty`, even though their effects would change the picture.
+  'hidden-stack': { effects: [['glow', { intensity: 1.6 }], ['fluted'], ['grain', { amount: 0.3 }]], hidden: true },
+  'hidden-folded': { effects: [['warp2d', { type: 'liquid' }], ['lens', { amount: 0.8, repeat: false }], ['glow']], hidden: true },
+  'shown-stack': { effects: [['glow', { intensity: 1.6 }], ['fluted'], ['grain', { amount: 0.3 }]] },
   'post-lens': { effects: [['grain', { amount: 0 }], ['lens', { amount: 0.8, cx: 0.35, cy: 0.6 }]] },
 }
 
@@ -68,6 +73,7 @@ async function renderAll(backend) {
         const base = spec.preset ? gt.presets.find((p) => p.name === spec.preset).build() : gt.defaults()
         const settings = { ...base, width: w, height: h }
         if (spec.effects) settings.effects = spec.effects.map(([kind, over]) => gt.makeEffect(kind, over ?? {}))
+        if (spec.hidden) settings.effectsHidden = true
         const img = await gt.renderPixels(gt.gl, settings, w, h, 0)
         const canvas = document.createElement('canvas')
         canvas.width = w
@@ -139,6 +145,14 @@ for (const kind of ['liquid', 'swirl', 'lens', 'globe']) {
   const d = await meanAbsDiff(g[`fold-${kind}`], g[`post-${kind}`])
   check(`leading ${kind} = post-pass ${kind}`, d < 2, `diff ${d.toFixed(2)}`)
 }
+
+// 4. The master switch.
+for (const name of ['hidden-stack', 'hidden-folded']) {
+  const d = await meanAbsDiff(g[name], g.empty)
+  check(`${name} renders like an empty stack`, d < 0.01, `diff ${d.toFixed(3)}`)
+}
+const shownDiff = await meanAbsDiff(g['shown-stack'], g.empty)
+check('the same stack, shown, does change the picture', shownDiff > 5, `diff ${shownDiff.toFixed(2)}`)
 
 check('no console errors (WebGPU)', gpu.errors.length === 0, gpu.errors.slice(0, 2).join(' | '))
 check('no console errors (WebGL2)', gl.errors.length === 0, gl.errors.slice(0, 2).join(' | '))

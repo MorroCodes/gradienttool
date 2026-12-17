@@ -7,6 +7,7 @@ import { useStore } from '@/state/store'
 import { EFFECT_TYPES, type Effect } from '@/state/types'
 import { EffectBody } from '../EffectsPanel'
 import { EFFECT_ICONS } from '../effectIcons'
+import { EffectsHiddenNotice, EffectsVisibilityToggle } from '../EffectsVisibility'
 import { useMobileNav } from './mobileNav'
 import { PaneBody, PaneHeader, SheetTitle } from './panes'
 import { Grip, SortableList } from './SortableList'
@@ -14,6 +15,7 @@ import { Grip, SortableList } from './SortableList'
 /** Effects tab: the stack, applied top to bottom. Drag the grip to reorder, tap a row to edit it. */
 export function EffectsSheet() {
   const effects = useStore((s) => s.settings.effects)
+  const hidden = useStore((s) => s.settings.effectsHidden)
   const patchEffect = useStore((s) => s.patchEffect)
   const moveEffect = useStore((s) => s.moveEffect)
   const dispatch = useMobileNav((s) => s.dispatch)
@@ -24,10 +26,12 @@ export function EffectsSheet() {
 
   return (
     <div className="pb-4">
-      <SheetTitle title="Effects" hint="Applied from top to bottom. Add the same one twice if you like." />
+      <SheetTitle title="Effects" hint="Applied from top to bottom. Add the same one twice if you like." action={<EffectsVisibilityToggle className="size-10" />} />
       <div className="px-3">
+        <EffectsHiddenNotice className="mb-2" />
         <SortableList
           items={effects}
+          className={cn('transition-opacity', hidden && 'opacity-60')}
           onMove={moveEffect}
           renderRow={(effect, row) => {
             const Icon = EFFECT_ICONS[effect.kind]
@@ -96,6 +100,7 @@ export function EffectDetail({ id }: { id: string }) {
         }
       />
       <PaneBody className={cn(!effect.enabled && 'opacity-60')}>
+        <EffectsHiddenNotice className="mb-3" />
         <div className={cn(!effect.enabled && 'pointer-events-none')}>
           <EffectBody effect={effect} />
         </div>

@@ -143,6 +143,7 @@ export function normalizeSettings(raw: unknown): Settings {
     seed: typeof raw.seed === 'number' && Number.isFinite(raw.seed) ? raw.seed : d.seed,
     layers,
     effects: normalizeEffects(raw, d.effects),
+    effectsHidden: raw.effectsHidden === true,
   }
 }
 

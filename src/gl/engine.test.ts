@@ -48,6 +48,14 @@ describe('topologyKey', () => {
     expect(topologyKey(withStack('glow'))).not.toBe(topologyKey(a))
   })
 
+  it('has no effect passes while the stack is hidden, whatever it contains, and is back when shown', () => {
+    const none = topologyKey({ ...withStack(), effects: [] })
+    const hidden = { ...withStack('glow', 'fluted', 'lens'), effectsHidden: true }
+    expect(topologyKey(hidden)).toBe(none)
+    expect(topologyKey({ ...hidden, effectsHidden: false })).toBe(topologyKey(withStack('glow', 'fluted', 'lens')))
+    expect(topologyKey({ ...hidden, effectsHidden: false })).not.toBe(none)
+  })
+
   it('depends on the order of effects', () => {
     expect(topologyKey(withStack('fluted', 'warp2d'))).not.toBe(topologyKey(withStack('warp2d', 'fluted')))
   })

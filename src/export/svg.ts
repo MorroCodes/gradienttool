@@ -160,7 +160,7 @@ const hexToRgb = (hex: string) => {
 const SVG_NATIVE_KINDS = new Set(['warp2d', 'glow', 'vignette', 'grain'])
 
 /** Enabled effects that native SVG can't reproduce, named as in the effect list (the swirl warp is the one unsupported warp 2D mode). */
-export function droppedByNativeSvg(s: Pick<Settings, 'effects'>): string[] {
+export function droppedByNativeSvg(s: Pick<Settings, 'effects'> & { effectsHidden?: boolean }): string[] {
   const enabled = enabledEffects(s)
   const names = effectNames(enabled)
   return enabled.flatMap((e, i) => {

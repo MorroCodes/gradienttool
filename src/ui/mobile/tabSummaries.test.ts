@@ -15,6 +15,12 @@ describe('tabSummaries', () => {
     expect(tabSummaries({ ...s, effects: [] }, { format: 'avif', scale: 1 }).effects).toBe('none')
   })
 
+  it('says so when the whole stack is hidden, but not when there is nothing to hide', () => {
+    const s = createDefaultSettings()
+    expect(tabSummaries({ ...s, effectsHidden: true }, { format: 'png', scale: 1 }).effects).toBe('hidden')
+    expect(tabSummaries({ ...s, effects: [], effectsHidden: true }, { format: 'png', scale: 1 }).effects).toBe('none')
+  })
+
   it('uses the singular for one colour and shows the export format and scale', () => {
     const s = createDefaultSettings()
     const out = tabSummaries({ ...s, layers: s.layers.slice(0, 1), width: 1080, height: 1350 }, { format: 'webp', scale: 4 })

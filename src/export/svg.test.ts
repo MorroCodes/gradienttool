@@ -127,6 +127,16 @@ describe('droppedByNativeSvg', () => {
     expect(droppedByNativeSvg(s)).toEqual(['Fluted glass 1', 'Fluted glass 2', 'Warp 2D (swirl)'])
   })
 
+  it('lists nothing while the effects are hidden, and buildSvg agrees', () => {
+    const s = plain()
+    s.effects = [makeEffect('glow'), makeEffect('fluted')]
+    s.effectsHidden = true
+    expect(droppedByNativeSvg(s)).toEqual([])
+    const out = buildSvg(s, 10, 10)
+    expect(out.dropped).toEqual([])
+    expect(out.svg).not.toMatch(/<filter id="fx\d"/)
+  })
+
   it('cannot draw a lens', () => {
     const s = plain()
     s.effects = [makeEffect('lens'), makeEffect('glow')]

@@ -108,6 +108,40 @@ check('lens distortion goes negative (pincushion)', (await settings()).effects.a
 await page.getByRole('button', { name: 'Delete Lens distortion' }).click()
 check('lens can be removed', !(await kinds()).includes('lens'))
 
+// --- hide / show all effects
+// A cheap picture of what the real store would export right now (the same path as the export button).
+const picture = () =>
+  page.evaluate(async () => {
+    const gt = window.__gt
+    const img = await gt.renderPixels(gt.gl, { ...gt.store.getState().settings, width: 240, height: 150 }, 240, 150, 0)
+    return Array.from(img.data)
+  })
+const meanDiff = (a, b) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length
+const stackBefore = JSON.stringify((await settings()).effects)
+const shown = await picture()
+const toggle = page.getByTestId('toggle-effects')
+check('the effects header has a hide-all toggle', (await toggle.getAttribute('aria-label')) === 'Hide all effects' && (await toggle.getAttribute('aria-pressed')) === 'false')
+await toggle.click()
+await page.waitForTimeout(250)
+check('hiding sets the master switch and flips the label', (await settings()).effectsHidden === true && (await toggle.getAttribute('aria-label')) === 'Show all effects' && (await toggle.getAttribute('aria-pressed')) === 'true')
+check('hiding leaves every effect exactly as it was', JSON.stringify((await settings()).effects) === stackBefore)
+check('a notice explains that effects are hidden', await page.getByTestId('effects-hidden-notice').isVisible())
+const hiddenPic = await picture()
+check('the picture changes when effects are hidden (export path)', meanDiff(shown, hiddenPic) > 1, `diff ${meanDiff(shown, hiddenPic).toFixed(2)}`)
+await page.keyboard.press('Control+z')
+check('undo shows the effects again', (await settings()).effectsHidden === false && (await toggle.getAttribute('aria-pressed')) === 'false')
+check('and the picture is back', meanDiff(shown, await picture()) < 0.01)
+await page.keyboard.press('Control+Shift+z')
+check('redo hides them again', (await settings()).effectsHidden === true)
+await page.getByTestId('effects-hidden-notice').getByRole('button', { name: 'Show' }).click()
+check('the notice has a Show button', (await settings()).effectsHidden === false && (await page.getByTestId('effects-hidden-notice').count()) === 0)
+await toggle.click()
+await page.getByTestId('add-effect').click()
+await page.getByRole('menuitem', { name: 'Vignette' }).click()
+await page.waitForTimeout(250)
+check('adding an effect while hidden shows the stack again', (await settings()).effectsHidden === false && (await kinds()).at(-1) === 'vignette')
+await page.getByRole('button', { name: 'Delete Vignette' }).click()
+
 // --- right panel can be hidden
 await page.getByRole('button', { name: 'Toggle canvas and export panel' }).click()
 check('right panel hides', (await page.getByTestId('export-sidebar').count()) === 0)
