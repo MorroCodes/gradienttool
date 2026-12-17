@@ -1,11 +1,14 @@
 import { create } from 'zustand'
 import type { SheetSnap } from './sheetLayout'
 
-export const TABS = ['colors', 'effects', 'canvas', 'export'] as const
+export const TABS = ['colors', 'effects', 'timeline', 'canvas', 'export'] as const
 export type Tab = (typeof TABS)[number]
 
-/** Panes stacked over a tab's overview. A layer route belongs to Colors, the others to Effects. */
-export type Route = { type: 'layer'; id: string } | { type: 'effect'; id: string } | { type: 'addEffect' }
+/** Panes stacked over a tab's overview. A layer route belongs to Colors, a keyframe to Timeline, the others to Effects. */
+export type Route = { type: 'layer'; id: string } | { type: 'effect'; id: string } | { type: 'addEffect' } | { type: 'keyframe'; trackId: string; t: number }
+
+/** Names one keyframe: keys of a track never share a time. */
+export const keyId = (trackId: string, t: number): string => `${trackId}@${t}`
 
 export interface MobileNavState {
   /** The tab that is (or was last) open. */
@@ -25,11 +28,15 @@ export type NavAction =
   | { type: 'push'; route: Route }
   | { type: 'replace'; route: Route }
   | { type: 'back' }
-  | { type: 'prune'; layerIds: ReadonlySet<string>; effectIds: ReadonlySet<string> }
+  | { type: 'prune'; layerIds: ReadonlySet<string>; effectIds: ReadonlySet<string>; keyIds?: ReadonlySet<string> }
   | { type: 'setMenu'; open: boolean }
   | { type: 'toggleUi' }
 
-export const sameRoute = (a: Route | undefined, b: Route | undefined): boolean => !!a && !!b && a.type === b.type && ('id' in a ? 'id' in b && a.id === b.id : true)
+export function sameRoute(a: Route | undefined, b: Route | undefined): boolean {
+  if (!a || !b || a.type !== b.type) return false
+  if (a.type === 'keyframe') return b.type === 'keyframe' && a.trackId === b.trackId && a.t === b.t
+  return 'id' in a ? 'id' in b && a.id === b.id : true
+}
 
 export function navReducer(state: MobileNavState, action: NavAction): MobileNavState {
   switch (action.type) {
@@ -51,7 +58,9 @@ export function navReducer(state: MobileNavState, action: NavAction): MobileNavS
       return state.stack.length === 0 ? state : { ...state, stack: state.stack.slice(0, -1) }
     case 'prune': {
       // Cut the stack at the first pane whose item no longer exists (deleted, or undone away).
-      const keep = state.stack.findIndex((r) => (r.type === 'layer' && !action.layerIds.has(r.id)) || (r.type === 'effect' && !action.effectIds.has(r.id)))
+      const gone = (r: Route) =>
+        (r.type === 'layer' && !action.layerIds.has(r.id)) || (r.type === 'effect' && !action.effectIds.has(r.id)) || (r.type === 'keyframe' && !!action.keyIds && !action.keyIds.has(keyId(r.trackId, r.t)))
+      const keep = state.stack.findIndex(gone)
       return keep < 0 ? state : { ...state, stack: state.stack.slice(0, keep) }
     }
     case 'setMenu':

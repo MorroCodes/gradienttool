@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { createDefaultSettings, makeEffect } from '@/state/defaults'
-import type { EffectType, Settings } from '@/state/types'
+import { resolveSettings } from '@/state/animation'
+import { createDefaultSettings, createTimeline, makeEffect, makeLayer } from '@/state/defaults'
+import { EFFECT_TYPES, type EffectType, type Settings, type Track } from '@/state/types'
 import { topologyKey } from './engine'
 
 const withStack = (...kinds: EffectType[]): Settings => ({ ...createDefaultSettings(), effects: kinds.map((k) => makeEffect(k)) })
@@ -74,5 +75,49 @@ describe('topologyKey', () => {
     const s = withStack('glow', 'fluted')
     s.effects[1].enabled = false
     expect(topologyKey(s)).toBe(topologyKey(withStack('glow')))
+  })
+})
+
+describe('animation', () => {
+  const numericFields = (item: object) => Object.entries(item).filter(([, v]) => typeof v === 'number').map(([k]) => k)
+
+  const animatedKeys = (s: Settings, owner: 'layer' | 'effect', id: string, field: string) => {
+    const track: Track = {
+      id: 'tr',
+      target: { owner, id, field },
+      keys: [
+        { t: 0, value: -1e6, ease: 'linear' },
+        { t: 1, value: 1e6, ease: 'bounce' },
+        { t: 2, value: 0, ease: 'elastic' },
+      ],
+    }
+    const animated = { ...s, timeline: createTimeline({ tracks: [track] }) }
+    return [0, 0.25, 0.5, 1, 1.5, 2, 3].map((t) => topologyKey(resolveSettings(animated, t)))
+  }
+
+  it('never rebuilds shaders, whatever value any animated effect parameter takes', () => {
+    for (const kind of EFFECT_TYPES) {
+      const effect = makeEffect(kind, {}, 'fx-test')
+      const s: Settings = { ...createDefaultSettings(), effects: [effect] }
+      for (const field of numericFields(effect)) {
+        for (const key of animatedKeys(s, 'effect', 'fx-test', field)) expect(key, `${kind}.${field}`).toBe(topologyKey(s))
+      }
+    }
+  })
+
+  it('never rebuilds shaders, whatever value any animated colour layer parameter takes', () => {
+    for (const shape of ['radial', 'linear', 'conic', 'reflected', 'diamond'] as const) {
+      const layer = makeLayer({ id: 'layer-test', shape })
+      const s: Settings = { ...createDefaultSettings(), layers: [layer] }
+      for (const field of numericFields(layer)) {
+        for (const key of animatedKeys(s, 'layer', 'layer-test', field)) expect(key, `${shape}.${field}`).toBe(topologyKey(s))
+      }
+    }
+  })
+
+  it('needs the frost floor: frost at 0 really is a different shader', () => {
+    const frosted: Settings = { ...createDefaultSettings(), effects: [makeEffect('fluted', { frost: 0.3 })] }
+    const unfrosted: Settings = { ...createDefaultSettings(), effects: [makeEffect('fluted', { frost: 0 })] }
+    expect(topologyKey(unfrosted)).not.toBe(topologyKey(frosted))
   })
 })

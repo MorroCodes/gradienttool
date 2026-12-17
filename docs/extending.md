@@ -15,13 +15,23 @@ Example: a "pixelate" effect.
    - Work in shader position `P` (`posFromUv`) or use `ctx.unit` for "reference pixels"; never raw pixel constants (invariant 2).
    - Create uniforms once; set them in `update(settings, frame)` from `get(settings)` (the getter is `effectAt(i)`; don't close over the build-time effect there). Only options that change the *code* (an enum, a boolean branch) may come from the build-time `effect`.
    - Any randomness: `hash2(x, y, ctx.seed.add(salt * 977))`, with `salt` = stack position so duplicates differ.
+   - **No time in shaders** (invariant 11): there is no `ctx.time`. If the effect should flow or flicker, give it a plain number the user keyframes (`phase`, `shuffle`), not a speed.
 6. **Engine**: `src/gl/engine.ts`, add a `case` in `build()` and, if you read compile-time options, a `case` in `effectKey()`. Forgetting `effectKey` means toggling that option won't rebuild the shader (it will look broken, not crash).
-7. **UI**: add a panel in `src/ui/EffectPanels.tsx` (`NumField`, `BoolField`, `HexField`, `EnumField`, bound to `effect`), option lists in `src/ui/options.ts`, and a `case` in `EffectBody` in `src/ui/EffectsPanel.tsx`. Add an icon in `src/ui/effectIcons.ts` (an exhaustive `Record`: the type check fails until you do). That is all the phone layout needs: its detail pane and the add-effect list reuse `EffectBody` and `EFFECT_ICONS`.
+7. **UI**: add a panel in `src/ui/EffectPanels.tsx` (`NumField`, `BoolField`, `HexField`, `EnumField`, bound to `effect`), option lists in `src/ui/options.ts`, and a `case` in `EffectBody` in `src/ui/EffectsPanel.tsx`. Add an icon in `src/ui/effectIcons.ts` (an exhaustive `Record`: the type check fails until you do). That is all the phone layout needs: its detail pane and the add-effect list reuse `EffectBody` and `EFFECT_ICONS`. **The clock comes for free**: `NumField` and `HexField` give every number and colour an animation clock, labelled with the field's label (a bare `SliderField` or `ColorField` needs `animation={{ owner, id, field }}` to get one).
 8. **SVG**: `src/export/svg.ts`. Either implement a native approximation (a new `case` in the effect loop that wraps `art`) or do nothing: unsupported kinds are reported in `dropped` automatically.
-9. **Tests**: `normalize.test.ts` (enum fallback), `engine.test.ts` if there are compile-time options (`topologyKey` changes), `svg.test.ts` (dropped list or the new filter). Add a case to `CASES` in `scripts/verify/parity.mjs` so both backends are compared.
-10. **Docs**: README effect list; `docs/architecture.md` if it introduces a new concept.
+9. **Animation check**: every numeric field of your effect is animatable automatically, and `engine.test.ts` ("never rebuilds shaders, whatever value any animated effect parameter takes") sweeps all of them with extreme values. If it fails for yours, a *number* is choosing a shader branch (like Fluted glass `frost > 0`): either make it an enum or boolean, or add a floor in `state/animatable.ts` (`FLOORS`) that keeps the animated value on one side of the branch.
+10. **Tests**: `normalize.test.ts` (enum fallback), `engine.test.ts` if there are compile-time options (`topologyKey` changes), `svg.test.ts` (dropped list or the new filter). Add a case to `CASES` in `scripts/verify/parity.mjs` so both backends are compared.
+11. **Docs**: README effect list; `docs/architecture.md` if it introduces a new concept.
 
 If the effect only moves coordinates (a warp, the lens), also decide whether it can be folded into the gradient: add its kind to `COORDINATE_KINDS`, give `createBasePass` a module for it (see `gl/nodes/lens.ts` for the smallest example) and remember the **reverse-order** rule. Keep the maths in a pure function so it can be unit-tested (`gl/lens.ts`).
+
+## Add an easing
+
+`EASINGS` in `state/types.ts` → `CURVES` in `state/easing.ts` (a `Record`, so the compiler asks for it; it must return exactly 0 at 0 and 1 at 1, `ease()` guarantees the ends) → `EASING_LABELS`. The desktop inspector, the phone chips and the curve glyph (`ui/timeline/EasingGlyph.tsx`) pick it up from those; add it to the expectations in `easing.test.ts` and the order assertions in `e2e.mjs` / `mobile.mjs`.
+
+## Make another kind of property animatable
+
+Tracks point at a field of a colour layer or an effect (`TrackTarget`), and `resolveSettings` only knows those two owners. To animate something else (say, a root setting): extend `TrackTarget.owner`, teach `resolveSettings` (`state/animation.ts`) and `normalizeTimeline` (`state/normalize.ts`) about it, route its edits through the store interception (`keyframeEdit` in `state/store.ts`, invariant 17), cascade its deletion like `removeLayer` does, and give its control an `animation` prop. A value that picks a shader branch needs a range floor first (see "Add an effect kind", step 9).
 
 ## Add a layer shape
 

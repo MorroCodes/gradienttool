@@ -142,6 +142,386 @@ await page.waitForTimeout(250)
 check('adding an effect while hidden shows the stack again', (await settings()).effectsHidden === false && (await kinds()).at(-1) === 'vignette')
 await page.getByRole('button', { name: 'Delete Vignette' }).click()
 
+// --- animation: clocks, keyframes, the timeline
+const resetDoc = () =>
+  page.evaluate(() => {
+    const gt = window.__gt
+    gt.store.getState().replaceSettings(gt.defaults())
+    gt.store.getState().selectLayer('blue')
+    gt.playback.setState({ playhead: 0, playing: false, selectedKey: null, timelineCollapsed: false, timelineZoom: 1 })
+  })
+const timeline = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__gt.store.getState().settings.timeline)))
+const playhead = () => page.evaluate(() => window.__gt.playback.getState().playhead)
+const goTo = (t) => page.evaluate((t) => window.__gt.playback.setState({ playhead: t }), t)
+const pictureAt = (t) =>
+  page.evaluate(async (t) => {
+    const gt = window.__gt
+    const img = await gt.renderPixels(gt.gl, { ...gt.store.getState().settings, width: 240, height: 150 }, 240, 150, t)
+    return Array.from(img.data)
+  }, t)
+const handleLeft = () => page.getByTestId('color-handle').evaluateAll((els) => els.map((el) => [el.getAttribute('aria-label'), el.parentElement.style.left]))
+
+await resetDoc()
+await page.waitForTimeout(300)
+const colorsWereOpen = await page.getByTestId('layer-row').first().isVisible()
+if (!colorsWereOpen) await toggleColors()
+await page.waitForTimeout(300)
+
+check('a timeline sits under the canvas, with a hint while nothing is animated', (await page.getByTestId('timeline').isVisible()) && (await page.getByTestId('timeline-hint').isVisible()))
+check('there is nothing to play yet', await page.getByTestId('play-toggle').isDisabled())
+check('the animation settings start at 10 s and 30 fps', (await timeline()).duration === 10 && (await timeline()).fps === 30 && (await page.getByLabel('Duration value').inputValue()) === '10')
+check('shape and blend have no clock, numbers and colours do', (await page.getByRole('button', { name: /^Animate (Shape|Blend)/ }).count()) === 0 && (await page.getByRole('button', { name: 'Animate Position X' }).count()) === 1 && (await page.getByRole('button', { name: 'Animate Colour' }).count()) === 1)
+
+// the canvas keeps its share
+{
+  const ws = await page.getByTestId('workspace').boundingBox()
+  const tlb = await page.getByTestId('timeline').boundingBox()
+  const art = await page.getByTestId('artboard').boundingBox()
+  check('the timeline never covers the canvas: it takes space from it', ws.y + ws.height <= tlb.y + 1 && art.y + art.height <= tlb.y + 1 && ws.height / (ws.height + tlb.height) >= 0.4, `canvas share ${(ws.height / (ws.height + tlb.height)).toFixed(2)}`)
+}
+
+// the clock
+await page.getByRole('button', { name: 'Animate Position X' }).click()
+await page.waitForTimeout(200)
+let tl = await timeline()
+check('the clock puts the property on the timeline: one key at the playhead, holding the value', tl.tracks.length === 1 && tl.tracks[0].target.field === 'x' && tl.tracks[0].label === 'Position X' && tl.tracks[0].keys.length === 1 && tl.tracks[0].keys[0].t === 0 && tl.tracks[0].keys[0].value === 0.86)
+check('its row shows up, the hint is gone and play is possible', (await page.getByTestId('track-row').count()) === 1 && (await page.getByTestId('timeline-hint').count()) === 0 && (await page.getByTestId('play-toggle').isEnabled()))
+check('the clock reports it is on, with a dot for the key at the playhead', (await page.getByRole('button', { name: 'Animate Position X' }).getAttribute('aria-pressed')) === 'true' && (await page.getByTestId('animate-key-here').count()) === 1)
+check('the new key is selected and its inspector is shown', (await page.getByTestId('key-inspector').isVisible()) && (await page.getByLabel('Keyframe value').inputValue()) === '0.86')
+
+// scrub, edit: a keyframe
+const rulerBox = await page.getByTestId('ruler').boundingBox()
+await page.mouse.click(rulerBox.x + rulerBox.width * 0.5, rulerBox.y + 12)
+check('clicking the ruler moves the playhead (to 5 s of 10)', Math.abs((await playhead()) - 5) < 0.04, `playhead ${await playhead()}`)
+check('the playhead time is shown', (await page.getByTestId('time-readout').innerText()).replace(/\s+/g, '').startsWith('0:05.00'))
+const xBox = page.getByLabel('Position X value')
+await xBox.fill('20')
+await xBox.press('Enter')
+await page.waitForTimeout(300)
+tl = await timeline()
+s = await settings()
+check('changing an animated slider adds a keyframe at the playhead', tl.tracks[0].keys.length === 2 && tl.tracks[0].keys[1].t === 5 && tl.tracks[0].keys[1].value === 0.2, JSON.stringify(tl.tracks[0].keys))
+check('and leaves the static value alone', s.layers.find((l) => l.id === 'blue').x === 0.86)
+check('the new key is selected', (await page.getByLabel('Keyframe time').inputValue()) === '5')
+check('keyframes are drawn as diamonds on the track', (await page.getByTestId('keyframe').count()) === 2)
+
+// values follow the playhead, in the control and on the canvas
+await goTo(0)
+await page.waitForTimeout(150)
+check('at 0 s the slider shows the first key', (await xBox.inputValue()) === '86')
+await goTo(2.5)
+await page.waitForTimeout(150)
+check('half way (linear) it shows the middle value', (await xBox.inputValue()) === '53', await xBox.inputValue())
+const lefts = Object.fromEntries((await handleLeft()).map(([label, left]) => [label.replace('Move colour ', ''), left]))
+check('the colour handle on the canvas follows the animation', parseFloat(lefts['#2f52ff']) > 52 && parseFloat(lefts['#2f52ff']) < 54, JSON.stringify(lefts))
+const p0 = await pictureAt(0)
+const p5 = await pictureAt(5)
+check('the picture (export path) at 0 s and at 5 s differ', meanDiff(p0, p5) > 1, `diff ${meanDiff(p0, p5).toFixed(2)}`)
+check('and a still taken at the playhead is the frame the preview shows', meanDiff(await pictureAt(2.5), await page.evaluate(async () => {
+  const gt = window.__gt
+  const img = await gt.renderPixels(gt.gl, { ...gt.resolveSettings(gt.store.getState().settings, 2.5), timeline: { duration: 10, fps: 30, tracks: [] }, width: 240, height: 150 }, 240, 150, 0)
+  return Array.from(img.data)
+})) < 0.01)
+
+// easing
+await goTo(5)
+await page.getByTestId('keyframe').nth(0).click()
+check('clicking a keyframe selects it and moves the playhead there', (await page.getByLabel('Keyframe time').inputValue()) === '0' && (await playhead()) === 0)
+await page.getByTestId('key-ease').click()
+await page.getByRole('option', { name: 'Elastic' }).waitFor()
+const easingNames = await page.getByRole('option').allInnerTexts()
+check('the easings are linear, ease in, ease out, ease in-out, circ, bounce and elastic', easingNames.map((n) => n.trim()).join('|') === 'Linear|Ease in|Ease out|Ease in-out|Circ|Bounce|Elastic', easingNames.join('|'))
+await page.getByRole('option', { name: 'Elastic' }).click()
+await page.waitForTimeout(200)
+check('the easing is stored on the key', (await timeline()).tracks[0].keys[0].ease === 'elastic')
+await goTo(2.5)
+await page.waitForTimeout(150)
+check('and changes the picture in between: elastic overshoots where linear was at 53', Number(await xBox.inputValue()) < 40, await xBox.inputValue())
+await page.getByTestId('key-ease').click()
+await page.getByRole('option', { name: 'Linear' }).click()
+await page.waitForTimeout(150)
+check('linear gives the middle of the two', (await xBox.inputValue()) === '53')
+
+// retime, add, move, delete
+const timeBox = page.getByLabel('Keyframe time')
+await page.getByTestId('keyframe').nth(1).click()
+await timeBox.fill('8')
+await timeBox.press('Enter')
+await page.waitForTimeout(200)
+check('typing a time moves the keyframe', (await timeline()).tracks[0].keys.map((k) => k.t).join() === '0,8')
+const lane = page.getByTestId('lane').first()
+const laneBox = await lane.boundingBox()
+const pps = (rulerBox.width - 20) / 10
+await page.mouse.dblclick(laneBox.x + 10 + pps * 4, laneBox.y + laneBox.height / 2)
+await page.waitForTimeout(200)
+tl = await timeline()
+check('double-clicking a lane adds a key that holds the value there', tl.tracks[0].keys.length === 3 && tl.tracks[0].keys[1].t === 4 && Math.abs(tl.tracks[0].keys[1].value - 0.53) < 0.01, JSON.stringify(tl.tracks[0].keys.map((k) => [k.t, k.value])))
+{
+  const kb = await page.getByTestId('keyframe').nth(2).boundingBox()
+  const cx = kb.x + kb.width / 2
+  const cy = kb.y + kb.height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx - pps * 2, cy, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  check('dragging a keyframe retimes it, snapped to the grid', (await timeline()).tracks[0].keys.map((k) => k.t).join() === '0,4,6', (await timeline()).tracks[0].keys.map((k) => k.t).join())
+}
+await page.getByTestId('keyframe').nth(1).focus()
+await page.keyboard.press('Delete')
+await page.waitForTimeout(200)
+check('Delete removes the focused keyframe', (await timeline()).tracks[0].keys.map((k) => k.t).join() === '0,6')
+
+// easing carries on, and a new property starts linear
+{
+  const id = (await timeline()).tracks[0].id
+  check('keyframes start out linear', (await timeline()).tracks[0].keys.every((k) => k.ease === 'linear'))
+  await page.getByTestId('keyframe').nth(0).click()
+  await page.getByTestId('key-ease').click()
+  await page.getByRole('option', { name: 'Bounce' }).waitFor()
+  await page.getByRole('option', { name: 'Bounce' }).click()
+  await page.waitForTimeout(150)
+  const lb = await page.getByTestId('lane').first().boundingBox()
+  await page.mouse.dblclick(lb.x + 10 + pps * 3, lb.y + lb.height / 2)
+  await page.waitForTimeout(200)
+  const added = (await timeline()).tracks[0].keys
+  check('a keyframe added after picking an easing starts with that easing', added.length === 3 && added[1].t === 3 && added[1].ease === 'bounce', JSON.stringify(added.map((k) => [k.t, k.ease])))
+  await page.evaluate((id) => {
+    const st = window.__gt.store.getState()
+    st.deleteKey(id, 3)
+    st.setKeyEase(id, 0, 'linear')
+  }, id)
+  await page.waitForTimeout(150)
+}
+
+// snapping: on by default, off for exact placement, Shift to bypass, adjustable
+{
+  const toggle = page.getByTestId('snap-toggle')
+  const ruler = await page.getByTestId('ruler').boundingBox()
+  const laneNow = await page.getByTestId('lane').first().boundingBox()
+  const ppsNow = (ruler.width - 20) / 10
+  const xAt = (box, t) => box.x + 10 + ppsNow * t
+  const onGrid = (t, per = 10) => Math.abs(t * per - Math.round(t * per)) < 1e-6
+  const keysOf = async () => (await timeline()).tracks[0].keys.map((k) => k.t)
+  const clickRuler = async (t) => {
+    await page.mouse.click(xAt(ruler, t), ruler.y + 12)
+    return playhead()
+  }
+
+  check('snapping is on by default, ten times a second', (await toggle.getAttribute('aria-pressed')) === 'true' && (await page.getByLabel('Snap to').innerText()).includes('10 per second'))
+  check('scrubbing lands on the grid', onGrid(await clickRuler(4.27)) && (await playhead()) === 4.3, String(await playhead()))
+  await page.mouse.dblclick(xAt(laneNow, 4.27), laneNow.y + laneNow.height / 2)
+  await page.waitForTimeout(200)
+  check('adding a keyframe by double-click lands on the grid too', (await keysOf()).includes(4.3), (await keysOf()).join())
+  await page.evaluate((id) => window.__gt.store.getState().deleteKey(id, 4.3), (await timeline()).tracks[0].id)
+
+  await page.keyboard.down('Shift')
+  await page.mouse.dblclick(xAt(laneNow, 4.27), laneNow.y + laneNow.height / 2)
+  await page.keyboard.up('Shift')
+  await page.waitForTimeout(200)
+  const freeKey = (await keysOf()).find((t) => t > 4 && t < 4.5)
+  check('Shift bypasses it: the keyframe lands where you clicked', freeKey !== undefined && !onGrid(freeKey) && Math.abs(freeKey - 4.27) < 0.02, String(freeKey))
+  await page.evaluate(([id, t]) => window.__gt.store.getState().deleteKey(id, t), [(await timeline()).tracks[0].id, freeKey])
+
+  await toggle.click()
+  check('the toggle turns it off, and the choice is saved', (await toggle.getAttribute('aria-pressed')) === 'false' && (await page.evaluate(() => JSON.parse(localStorage.getItem('gradienttool:prefs:v1')).snap.enabled)) === false)
+  const free = await clickRuler(4.27)
+  check('with snapping off the playhead goes exactly where you click', !onGrid(free) && Math.abs(free - 4.27) < 0.02, String(free))
+  await page.mouse.dblclick(xAt(laneNow, 4.27), laneNow.y + laneNow.height / 2)
+  await page.waitForTimeout(200)
+  const precise = (await keysOf()).find((t) => t > 4 && t < 4.5)
+  check('and a keyframe can be placed precisely', precise !== undefined && !onGrid(precise) && Math.abs(precise - 4.27) < 0.02, String(precise))
+  await page.evaluate(([id, t]) => window.__gt.store.getState().deleteKey(id, t), [(await timeline()).tracks[0].id, precise])
+  await toggle.click()
+  check('turning it back on snaps again', (await toggle.getAttribute('aria-pressed')) === 'true' && onGrid(await clickRuler(4.27)))
+
+  await page.getByLabel('Snap to').click()
+  await page.getByRole('option', { name: '2 per second' }).waitFor()
+  await page.getByRole('option', { name: '2 per second' }).click()
+  await page.waitForTimeout(150)
+  check('the grid can be coarser: 2 per second lands on halves', (await clickRuler(4.27)) === 4.5)
+  await page.evaluate(() => window.__gt.store.getState().setSnap({ perSecond: 10 }))
+  await goTo(0)
+}
+
+// groups fold away, leaving grey copies of their keyframes beside the title
+{
+  await goTo(0)
+  await page.getByRole('button', { name: 'Animate Position Y' }).click()
+  await goTo(2)
+  const yBox = page.getByLabel('Position Y value')
+  await yBox.fill('30')
+  await yBox.press('Enter')
+  await page.waitForTimeout(250)
+  const group = page.getByTestId('track-group').first()
+  check('a group has a row per animated property', (await page.getByTestId('track-row').count()) === 2)
+  check('the group title shows grey copies of its keyframes, each time once', (await group.getByTestId('group-key').count()) === 3, String(await group.getByTestId('group-key').count()))
+  const toggle = group.getByTestId('track-group-toggle')
+  check('the title says it can be folded', (await toggle.getAttribute('aria-expanded')) === 'true')
+  await toggle.click()
+  await page.waitForTimeout(150)
+  check('folding hides the rows but keeps the title and its keyframes', (await page.getByTestId('track-row').count()) === 0 && (await group.getByTestId('group-key').count()) === 3 && (await toggle.getAttribute('aria-expanded')) === 'false')
+  await toggle.click()
+  check('unfolding brings the rows back', (await page.getByTestId('track-row').count()) === 2)
+  await toggle.click()
+  await page.getByRole('button', { name: 'Animate Size' }).click()
+  await page.waitForTimeout(200)
+  check('turning on a clock inside a folded group unfolds it, so the new row is seen', (await toggle.getAttribute('aria-expanded')) === 'true' && (await page.getByTestId('track-row').count()) === 3)
+  await page.evaluate(() => {
+    const st = window.__gt.store.getState()
+    for (const t of st.settings.timeline.tracks.filter((t) => t.target.field !== 'x')) st.disarmProperty(t.id)
+  })
+  await page.waitForTimeout(150)
+}
+
+// regressions: gestures that used to key or move the wrong thing
+{
+  const keys = async () => (await timeline()).tracks[0].keys.map((k) => k.t)
+  // The key sits between two frames (6.017 s at 30 fps), so a lane handler that wrongly saw the click would insert one on the grid beside it.
+  const trackId = async () => (await timeline()).tracks[0].id
+  await page.evaluate((id) => window.__gt.store.getState().moveKey(id, 6, 6.017), await trackId())
+  await page.waitForTimeout(150)
+  const before = (await keys()).length
+  await page.getByTestId('keyframe').nth(1).dblclick()
+  await page.waitForTimeout(250)
+  check('double-clicking a keyframe does not add another one beside it', (await keys()).length === before && (await keys()).join() === '0,6.017', (await keys()).join())
+  await page.evaluate((id) => window.__gt.store.getState().moveKey(id, 6.017, 6), await trackId())
+  await page.waitForTimeout(150)
+
+  // Nudging with the keyboard stops one frame short of the neighbour instead of jumping past it or replacing it.
+  await page.evaluate(() => {
+    const st = window.__gt.store.getState()
+    st.addKeyAt(st.settings.timeline.tracks[0].id, 0.2)
+  })
+  await page.waitForTimeout(150)
+  await page.getByTestId('keyframe').nth(0).focus()
+  for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight')
+  const nudged = await keys()
+  check('keyboard nudges stop a frame before the next keyframe', nudged.length === 3 && Math.abs(nudged[0] - 0.167) < 0.002 && nudged[1] === 0.2, nudged.join())
+  await page.evaluate(() => {
+    const st = window.__gt.store.getState()
+    st.deleteKey(st.settings.timeline.tracks[0].id, 0.2)
+    st.moveKey(st.settings.timeline.tracks[0].id, st.settings.timeline.tracks[0].keys[0].t, 0)
+  })
+  await page.waitForTimeout(150)
+
+  // Arrow keys on the canvas handle: only the axis that moves is edited, so a vertical nudge leaves an animated X alone.
+  await goTo(3) // no key here: a stray write would show up as a new one
+  const keysBefore = JSON.stringify((await timeline()).tracks[0].keys)
+  const yBefore = (await settings()).layers.find((l) => l.id === 'blue').y
+  await page.getByRole('button', { name: /Move colour #2f52ff/ }).focus()
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  check('moving a colour handle up does not key its animated X', JSON.stringify((await timeline()).tracks[0].keys) === keysBefore && (await settings()).layers.find((l) => l.id === 'blue').y < yBefore)
+}
+
+// playback
+await goTo(0)
+await page.getByTestId('play-toggle').click()
+await page.waitForTimeout(700)
+const t1 = await playhead()
+const frameA = backend === 'webgl' ? await page.getByTestId('gradient-canvas').screenshot() : null
+await page.waitForTimeout(500)
+const t2 = await playhead()
+check('Play advances the playhead with the clock', t1 > 0.3 && t2 > t1 + 0.3, `${t1.toFixed(2)} -> ${t2.toFixed(2)}`)
+// A headless WebGPU canvas can't be screenshotted (see docs/testing.md), so there the export path stands in.
+if (frameA) check('the preview moves while it plays', Buffer.compare(frameA, await page.getByTestId('gradient-canvas').screenshot()) !== 0)
+else check('the picture differs between two moments of the animation (export path)', meanDiff(await pictureAt(t1), await pictureAt(t2)) > 0.5)
+await page.getByTestId('play-toggle').click()
+const stopped = await playhead()
+await page.waitForTimeout(300)
+check('Pause stops it', (await playhead()) === stopped)
+await page.evaluate(() => document.activeElement?.blur())
+await page.keyboard.press('Space')
+await page.waitForTimeout(200)
+check('Space plays when nothing is focused', await page.evaluate(() => window.__gt.playback.getState().playing))
+await page.keyboard.press('Space')
+await goTo(1)
+await page.keyboard.press('ArrowRight')
+check('the arrow keys step by one frame', Math.abs((await playhead()) - (1 + 1 / 30)) < 0.002, String(await playhead()))
+await page.keyboard.press('Shift+ArrowRight')
+check('and Shift steps by a second', Math.abs((await playhead()) - (2 + 1 / 30)) < 0.002)
+await page.keyboard.press('Home')
+check('Home goes to the start', (await playhead()) === 0)
+
+// editing an animated value while playing pauses first
+await page.evaluate(() => window.__gt.playback.setState({ playing: true }))
+await xBox.fill('30')
+await xBox.press('Enter')
+await page.waitForTimeout(150)
+check('editing an animated slider while playing pauses playback', !(await page.evaluate(() => window.__gt.playback.getState().playing)))
+
+// an effect has clocks too
+await page.evaluate(() => window.__gt.store.getState().toggleEffectExpanded('fx-warp'))
+await page.waitForTimeout(250)
+await page.getByRole('button', { name: 'Animate Flow' }).click()
+tl = await timeline()
+check('effect sliders can be animated as well (warp 2D flow), starting linear', tl.tracks.some((t) => t.target.owner === 'effect' && t.target.field === 'phase' && t.label === 'Flow' && t.keys[0].ease === 'linear'))
+check('the effect gets its own heading on the timeline', (await page.getByTestId('track-group').allInnerTexts()).some((t) => t.includes('Warp 2D')))
+await page.getByRole('button', { name: 'Stop animating Flow' }).click()
+
+// shorter timeline: keys are kept, the playhead is pulled inside
+await goTo(9)
+await page.getByLabel('Duration value').fill('4')
+await page.getByLabel('Duration value').press('Enter')
+await page.waitForTimeout(200)
+tl = await timeline()
+check('a shorter timeline keeps the keys past its end', tl.duration === 4 && tl.tracks[0].keys.some((k) => k.t > 4))
+check('and pulls the playhead inside it', (await playhead()) === 4, String(await playhead()))
+await page.getByLabel('Duration value').fill('10')
+await page.getByLabel('Duration value').press('Enter')
+
+// clock off bakes, undo brings it back
+await goTo(2.5)
+const shownX = await xBox.inputValue()
+await page.getByRole('button', { name: 'Animate Position X' }).click()
+await page.waitForTimeout(200)
+s = await settings()
+check('turning the clock off removes the track and keeps the value at the playhead', (await timeline()).tracks.length === 0 && Math.abs(s.layers.find((l) => l.id === 'blue').x * 100 - Number(shownX)) < 0.6, `shown ${shownX}, baked ${s.layers.find((l) => l.id === 'blue').x}`)
+await page.evaluate(() => document.activeElement?.blur())
+await page.keyboard.press('Control+z')
+await page.waitForTimeout(200)
+check('undo puts the animation back', (await timeline()).tracks.length === 1)
+
+// Playing with nothing left to animate stops (and Pause is never a dead button).
+await goTo(0)
+await page.getByTestId('play-toggle').click()
+await page.waitForTimeout(250)
+check('it plays', await page.evaluate(() => window.__gt.playback.getState().playing))
+await page.getByRole('button', { name: 'Animate Position X' }).click()
+await page.waitForTimeout(250)
+check('turning off the last clock while playing stops playback', !(await page.evaluate(() => window.__gt.playback.getState().playing)) && (await page.getByTestId('play-toggle').getAttribute('aria-label')) === 'Play')
+await page.evaluate(() => document.activeElement?.blur())
+await page.keyboard.press('Control+z')
+await page.waitForTimeout(200)
+
+// hide, collapse
+await page.getByTestId('timeline-collapse').click()
+await page.waitForTimeout(200)
+check('the timeline collapses to its transport bar', (await page.getByTestId('timeline').boundingBox()).height < 60 && (await page.getByTestId('ruler').count()) === 0)
+await page.getByTestId('timeline-collapse').click()
+await page.getByTestId('toggle-timeline').click()
+await page.waitForTimeout(200)
+check('the toolbar can hide the timeline altogether', (await page.getByTestId('timeline').count()) === 0)
+await page.getByTestId('toggle-timeline').click()
+await page.waitForTimeout(200)
+check('and bring it back', await page.getByTestId('timeline').isVisible())
+await resetDoc()
+if (!colorsWereOpen) await toggleColors()
+
+// --- a small window: the timeline and toolbar must fit the narrow column between the two sidebars
+for (const [width, parts] of [[1280, ['toolbar', 'timeline', 'transport', 'key-inspector']], [1100, ['timeline', 'transport', 'key-inspector']]]) {
+  const narrow = await openApp(browser, backend, { viewport: { width, height: 800 } })
+  await narrow.page.evaluate(() => window.__gt.store.getState().armProperty({ owner: 'layer', id: 'blue', field: 'x' }, { label: 'Position X' }))
+  await narrow.page.waitForTimeout(500)
+  const overflow = await narrow.page.evaluate((ids) => ids.map((id) => {
+    const el = document.querySelector(`[data-testid=${id}]`)
+    return [id, el ? el.scrollWidth - el.clientWidth : null]
+  }), parts)
+  check(`at ${width}px nothing in ${parts.join(', ')} spills out of its column`, overflow.every(([, o]) => o !== null && o <= 0), JSON.stringify(overflow))
+  await narrow.context.close()
+}
+
 // --- right panel can be hidden
 await page.getByRole('button', { name: 'Toggle canvas and export panel' }).click()
 check('right panel hides', (await page.getByTestId('export-sidebar').count()) === 0)

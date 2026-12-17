@@ -1,6 +1,11 @@
-import { createDefaultSettings, EFFECT_DEFAULTS, makeLayer, uid } from './defaults'
+import { isAnimatableField, isHexValue } from './animatable'
+import { clampTime, roundTime } from './animation'
+import { createDefaultSettings, createTimeline, EFFECT_DEFAULTS, makeLayer, uid } from './defaults'
 import {
   BLEND_MODES,
+  DEFAULT_EASING,
+  DEFAULT_SNAP,
+  EASINGS,
   BLEND_SPACES,
   CHROMATIC_MODES,
   DITHER_ALGORITHMS,
@@ -9,11 +14,19 @@ import {
   GLOW_BLENDS,
   HALFTONE_MODES,
   HALFTONE_SHAPES,
+  MAX_DURATION,
+  MAX_FPS,
+  MAX_KEYS_PER_TRACK,
+  MAX_LABEL_LENGTH,
   MAX_PIXELS,
   MAX_SIZE,
+  MAX_TRACKS,
+  MIN_DURATION,
+  MIN_FPS,
   MIN_SIZE,
   RASTER_FORMATS,
   SHAPES,
+  SNAP_RATES,
   SVG_MODES,
   VIGNETTE_BLENDS,
   WARP2D_TYPES,
@@ -21,7 +34,12 @@ import {
   type Effect,
   type EffectType,
   type ExportPrefs,
+  type Keyframe,
   type Settings,
+  type SnapPrefs,
+  type Timeline,
+  type Track,
+  type TrackRange,
 } from './types'
 
 type Rec = Record<string, unknown>
@@ -117,6 +135,62 @@ function normalizeEffects(raw: Rec, fallback: Effect[]): Effect[] {
 
 const isLegacy = (raw: Rec) => EFFECT_TYPES.some((t) => isRec(raw[t]))
 
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+function normalizeRange(raw: unknown): TrackRange | undefined {
+  if (!isRec(raw) || !finite(raw.min) || !finite(raw.max) || !finite(raw.step) || raw.min >= raw.max || raw.step <= 0) return undefined
+  return { min: raw.min, max: raw.max, step: raw.step }
+}
+
+function normalizeKeys(raw: unknown, isColor: boolean, range: TrackRange | undefined): Keyframe[] {
+  if (!Array.isArray(raw)) return []
+  const byTime = new Map<number, Keyframe>()
+  for (const k of raw.slice(0, MAX_KEYS_PER_TRACK).filter(isRec)) {
+    if (!finite(k.t)) continue
+    const value = isColor ? (typeof k.value === 'string' ? parseHex(k.value) : null) : finite(k.value) ? (range ? clamp(k.value, range.min, range.max) : k.value) : null
+    if (value === null) continue
+    const t = clampTime(k.t)
+    // Two keys at one time can't both hold: the later one wins.
+    byTime.set(t, { t, value, ease: EASINGS.includes(k.ease as never) ? (k.ease as Keyframe['ease']) : DEFAULT_EASING })
+  }
+  return [...byTime.values()].sort((a, b) => a.t - b.t)
+}
+
+/** Keeps only tracks that point at an existing, animatable field of a layer or effect and still have keys. */
+function normalizeTimeline(raw: unknown, layers: ColorLayer[], effects: Effect[]): Timeline {
+  const d = createTimeline()
+  if (!isRec(raw)) return d
+  const items = { layer: new Map<string, Record<string, unknown>>(layers.map((l) => [l.id, l as unknown as Record<string, unknown>])), effect: new Map<string, Record<string, unknown>>(effects.map((e) => [e.id, e as unknown as Record<string, unknown>])) }
+  const seenIds = new Set<string>()
+  const seenTargets = new Set<string>()
+  const tracks: Track[] = []
+
+  for (const t of Array.isArray(raw.tracks) ? raw.tracks.slice(0, MAX_TRACKS) : []) {
+    if (!isRec(t) || !isRec(t.target)) continue
+    const { owner, id, field } = t.target
+    if ((owner !== 'layer' && owner !== 'effect') || typeof id !== 'string' || typeof field !== 'string') continue
+    const base = items[owner].get(id)?.[field]
+    if (!isAnimatableField(field, base)) continue
+    const targetKey = `${owner}:${id}:${field}`
+    if (seenTargets.has(targetKey)) continue
+    const isColor = isHexValue(base)
+    const range = isColor ? undefined : normalizeRange(t.range)
+    const keys = normalizeKeys(t.keys, isColor, range)
+    if (keys.length === 0) continue
+    const trackId = typeof t.id === 'string' && t.id && !seenIds.has(t.id) ? t.id : uid()
+    seenIds.add(trackId)
+    seenTargets.add(targetKey)
+    const label = typeof t.label === 'string' ? t.label.trim().slice(0, MAX_LABEL_LENGTH) : ''
+    tracks.push({ id: trackId, target: { owner, id, field }, ...(range ? { range } : {}), ...(label ? { label } : {}), keys })
+  }
+
+  return {
+    duration: finite(raw.duration) ? clamp(roundTime(raw.duration), MIN_DURATION, MAX_DURATION) : d.duration,
+    fps: finite(raw.fps) ? clamp(Math.round(raw.fps), MIN_FPS, MAX_FPS) : d.fps,
+    tracks,
+  }
+}
+
 export function normalizeSettings(raw: unknown): Settings {
   const d = createDefaultSettings()
   if (!isRec(raw)) return d
@@ -132,6 +206,8 @@ export function normalizeSettings(raw: unknown): Settings {
   const size = clampSize(typeof raw.width === 'number' ? raw.width : d.width, typeof raw.height === 'number' ? raw.height : d.height)
   const bg = isRec(raw.background) ? raw.background : {}
 
+  const effects = normalizeEffects(raw, d.effects)
+
   return {
     version: 2,
     ...size,
@@ -142,8 +218,19 @@ export function normalizeSettings(raw: unknown): Settings {
     blendSpace: BLEND_SPACES.includes(raw.blendSpace as never) ? (raw.blendSpace as Settings['blendSpace']) : d.blendSpace,
     seed: typeof raw.seed === 'number' && Number.isFinite(raw.seed) ? raw.seed : d.seed,
     layers,
-    effects: normalizeEffects(raw, d.effects),
+    effects,
     effectsHidden: raw.effectsHidden === true,
+    timeline: normalizeTimeline(raw.timeline, layers, effects),
+  }
+}
+
+/** Saved snapping preferences, validated. */
+export function normalizeSnapPrefs(raw: unknown): SnapPrefs {
+  const d = DEFAULT_SNAP
+  if (!isRec(raw)) return { ...d }
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : d.enabled,
+    perSecond: SNAP_RATES.includes(raw.perSecond as never) ? (raw.perSecond as number) : d.perSecond,
   }
 }
 

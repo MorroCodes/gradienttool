@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 import type { ColorLayer } from '@/state/types'
+import { useResolvedLayer } from './useAnimated'
 
 interface Props {
   /** On-screen size of the artboard in CSS pixels. */
@@ -43,7 +44,9 @@ function Extent({ layer, height }: { layer: ColorLayer; height: number }) {
   )
 }
 
-function Handle({ layer, width, height }: { layer: ColorLayer; width: number; height: number }) {
+function Handle({ layer: stored, width, height }: { layer: ColorLayer; width: number; height: number }) {
+  // Handles sit where the animation has the colour right now.
+  const layer = useResolvedLayer(stored)
   const selected = useStore((s) => s.selectedLayerId === layer.id)
   const select = useStore((s) => s.selectLayer)
   const patchLayer = useStore((s) => s.patchLayer)
@@ -91,7 +94,8 @@ function Handle({ layer, width, height }: { layer: ColorLayer; width: number; he
           const m = moves[e.key]
           if (!m) return
           e.preventDefault()
-          patchLayer(layer.id, { x: layer.x + m[0], y: layer.y + m[1] })
+          // Only the axis that moves: patching the other one would key it too when it is animated.
+          patchLayer(layer.id, { ...(m[0] ? { x: layer.x + m[0] } : {}), ...(m[1] ? { y: layer.y + m[1] } : {}) })
         }}
       />
     </div>

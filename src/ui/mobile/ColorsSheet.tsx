@@ -7,6 +7,7 @@ import { useStore } from '@/state/store'
 import type { ColorLayer } from '@/state/types'
 import { LayerEditor } from '../ColorsPanel'
 import { SHAPE_OPTIONS } from '../options'
+import { useResolvedLayer } from '../useAnimated'
 import { useMobileNav } from './mobileNav'
 import { PaneBody, PaneHeader, SheetTitle } from './panes'
 import { Grip, SortableList } from './SortableList'
@@ -14,7 +15,13 @@ import { Grip, SortableList } from './SortableList'
 const shapeLabel = (layer: ColorLayer) => SHAPE_OPTIONS.find((o) => o.value === layer.shape)?.label ?? layer.shape
 
 function Swatch({ layer, className }: { layer: ColorLayer; className?: string }) {
-  return <span className={cn('size-7 shrink-0 rounded-full border border-white/25', className)} style={{ backgroundColor: layer.hex, opacity: layer.visible ? 1 : 0.35 }} />
+  const live = useResolvedLayer(layer)
+  return <span className={cn('size-7 shrink-0 rounded-full border border-white/25', className)} style={{ backgroundColor: live.hex, opacity: layer.visible ? 1 : 0.35 }} />
+}
+
+function HexLabel({ layer }: { layer: ColorLayer }) {
+  const live = useResolvedLayer(layer)
+  return <span className={cn('font-mono text-xs uppercase', !layer.visible && 'text-muted-foreground line-through')}>{live.hex}</span>
 }
 
 /** Colors tab: the layers, top one first. Drag the grip to reorder, tap a row to edit it. */
@@ -63,7 +70,7 @@ export function ColorsSheet() {
               <Grip grip={row.grip} label={`colour ${layer.hex}`} />
               <button type="button" data-testid="row-open" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => open(layer.id)}>
                 <Swatch layer={layer} />
-                <span className={cn('font-mono text-xs uppercase', !layer.visible && 'text-muted-foreground line-through')}>{layer.hex}</span>
+                <HexLabel layer={layer} />
                 <span className="truncate font-mono text-[11px] text-muted-foreground">{shapeLabel(layer)}</span>
               </button>
               <Button variant="ghost" size="icon" className="size-10" aria-label={layer.visible ? `Hide colour ${layer.hex}` : `Show colour ${layer.hex}`} onClick={() => patchLayer(layer.id, { visible: !layer.visible })}>

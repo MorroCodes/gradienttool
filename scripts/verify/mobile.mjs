@@ -119,10 +119,10 @@ let app = await open(390, 844)
 let { page, cdp } = app
 check('mobile layout is used', (await page.getByTestId('mobile-app').getAttribute('data-layout')) === 'bottom')
 check('the desktop sidebars are not rendered', (await page.getByTestId('sidebar').count()) === 0 && (await page.getByTestId('right-sidebar').count()) === 0)
-check('four tabs', (await page.getByRole('tab').count()) === 4)
+check('five tabs', (await page.getByRole('tab').count()) === 5)
 check('Colors is open by default, sheet at half', (await page.getByRole('tab', { name: 'Colors' }).getAttribute('aria-selected')) === 'true' && (await snapOf(page)) === 'half')
 check('colour rows are listed', (await page.getByTestId('m-layer-row').count()) === 3)
-check('tab indicators', JSON.stringify(await Promise.all(['colors', 'effects', 'canvas', 'export'].map((t) => page.getByTestId(`tab-summary-${t}`).textContent()))) === JSON.stringify(['3 colours', '3 on', '1600×1000', 'PNG 1×']))
+check('tab indicators', JSON.stringify(await Promise.all(['colors', 'effects', 'timeline', 'canvas', 'export'].map((t) => page.getByTestId(`tab-summary-${t}`).textContent()))) === JSON.stringify(['3 colours', '3 on', '10 s', '1600×1000', 'PNG 1×']))
 check('floating icons: undo, redo, hide interface, more', (await Promise.all(['Undo', 'Redo', 'Hide interface', 'More'].map((n) => page.getByRole('button', { name: n }).count()))).every((c) => c === 1))
 check('undo and redo start disabled', (await page.getByRole('button', { name: 'Undo' }).isDisabled()) && (await page.getByRole('button', { name: 'Redo' }).isDisabled()))
 await canvasClear(page, 'default state')
@@ -541,6 +541,172 @@ console.log('\n# more drawer')
 }
 
 // =============================================================================================
+// 8b. Animation: the Timeline tab, the clock, the scrub strip, keyframes
+// =============================================================================================
+console.log('\n# animation')
+{
+  const timeline = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__gt.store.getState().settings.timeline)))
+  const playhead = () => page.evaluate(() => window.__gt.playback.getState().playhead)
+  const resetAnimation = () =>
+    page.evaluate(() => {
+      const gt = window.__gt
+      gt.store.getState().replaceSettings(gt.defaults())
+      gt.playback.setState({ playhead: 0, playing: false, selectedKey: null })
+    })
+  const openTab = async (name) => {
+    await page.getByRole('tab', { name }).tap()
+    await settle(page, 350)
+    if ((await snapOf(page)) === 'closed') {
+      await page.getByRole('tab', { name }).tap()
+      await settle(page, 350)
+    }
+  }
+  await resetAnimation()
+  await openTab('Colors')
+
+  check('the Timeline tab shows how long the animation is', (await page.getByTestId('tab-summary-timeline').textContent()) === '10 s')
+  check('there is no scrub strip while nothing is animated', (await page.getByTestId('scrub-strip').count()) === 0)
+  await openTab('Timeline')
+  check('the Timeline tab explains how to start', await page.getByTestId('m-timeline-hint').isVisible())
+  await canvasClear(page, 'timeline tab, nothing animated')
+
+  // The clock, in a colour's pane
+  await openTab('Colors')
+  await page.getByTestId('m-layer-row').nth(2).getByTestId('row-open').tap()
+  await settle(page)
+  const clock = page.getByRole('button', { name: 'Animate Position X' })
+  const cb = await clock.boundingBox()
+  check('the clock is a full-size touch target', cb.width >= 40 && cb.height >= 40, `${Math.round(cb.width)}x${Math.round(cb.height)}`)
+  await clock.tap()
+  await settle(page, 300)
+  let tl = await timeline()
+  check('tapping the clock animates the property', tl.tracks.length === 1 && tl.tracks[0].target.field === 'x' && (await clock.getAttribute('aria-pressed')) === 'true')
+  check('the scrub strip appears, and the tab counts the animated properties', (await page.getByTestId('scrub-strip').isVisible()) && (await page.getByTestId('tab-summary-timeline').textContent()) === '1 · 10 s')
+  await canvasClear(page, 'scrub strip with a colour pane')
+
+  // Scrubbing the strip by touch
+  const sb = await page.getByTestId('m-scrubber').boundingBox()
+  const my = sb.y + sb.height / 2
+  await drag(page, cdp, { x: sb.x + 14, y: my }, { x: sb.x + sb.width / 2, y: my })
+  await settle(page, 300)
+  check('dragging along the strip moves the playhead (to the middle: 5 s)', Math.abs((await playhead()) - 5) < 0.15, `playhead ${await playhead()}`)
+  check('the strip shows the time', (await page.getByTestId('m-time').textContent()) === '0:05.0')
+
+  // A keyframe by changing the value
+  const xv = page.getByRole('textbox', { name: 'Position X value' })
+  await xv.fill('20')
+  await xv.press('Enter')
+  await settle(page, 300)
+  tl = await timeline()
+  check('changing the value adds a keyframe at the playhead', tl.tracks[0].keys.length === 2 && tl.tracks[0].keys[1].t === 5 && tl.tracks[0].keys[1].value === 0.2)
+  check('the strip marks where the keyframes are', (await page.getByTestId('m-tick').count()) === 2)
+
+  // The Timeline tab
+  await openTab('Timeline')
+  check('the track is listed with a diamond per keyframe', (await page.getByTestId('m-track').count()) === 1 && (await page.getByTestId('m-lane').locator('[data-testid=keyframe]').count()) === 2)
+  await canvasClear(page, 'timeline tab with the strip')
+  {
+    const snapBtn = page.getByTestId('snap-toggle')
+    const sbox = await snapBtn.boundingBox()
+    check('the Timeline tab has a snap toggle with a full-size touch target', sbox.width >= 40 && sbox.height >= 40 && (await snapBtn.getAttribute('aria-pressed')) === 'true')
+    await snapBtn.tap()
+    check('it turns snapping off, and back on', (await snapBtn.getAttribute('aria-pressed')) === 'false' && (await page.evaluate(() => window.__gt.store.getState().prefs.snap.enabled)) === false)
+    await snapBtn.tap()
+    check('snapping is back on', (await page.evaluate(() => window.__gt.store.getState().prefs.snap.enabled)) === true)
+  }
+  {
+    const group = page.getByTestId('m-track-group').first()
+    check('a group title shows grey copies of its keyframes', (await group.getByTestId('group-key').count()) === 2)
+    await group.getByTestId('m-group-toggle').tap()
+    await settle(page, 250)
+    check('folding the group hides its cards but keeps the title and keyframes', (await page.getByTestId('m-track').count()) === 0 && (await group.getByTestId('group-key').count()) === 2 && (await group.getByTestId('m-group-toggle').getAttribute('aria-expanded')) === 'false')
+    await group.getByTestId('m-group-toggle').tap()
+    await settle(page, 250)
+    check('unfolding brings the card back', (await page.getByTestId('m-track').count()) === 1)
+  }
+  {
+    const lane = await page.getByTestId('m-lane').boundingBox()
+    const y = lane.y + lane.height / 2
+    await drag(page, cdp, { x: lane.x + lane.width * 0.3, y }, { x: lane.x + lane.width * 0.75, y })
+    await settle(page, 300)
+    const want = ((lane.width * 0.75 - 10) / (lane.width - 20)) * 10
+    check('dragging along a lane scrubs too', Math.abs((await playhead()) - want) < 0.4, `playhead ${await playhead()}, expected ~${want.toFixed(2)}`)
+  }
+
+  // A keyframe's pane
+  await page.getByTestId('m-lane').locator('[data-testid=keyframe]').nth(1).tap()
+  await settle(page)
+  check('tapping a diamond opens its pane and moves the playhead there', (await page.getByTestId('pane').count()) === 1 && (await page.getByTestId('ease-options').isVisible()) && (await playhead()) === 5)
+  await canvasClear(page, 'keyframe pane with the strip')
+  const labels = (await page.getByTestId('ease-options').locator('button').allInnerTexts()).map((t) => t.trim())
+  check('the seven easings are offered', labels.join('|') === 'Linear|Ease in|Ease out|Ease in-out|Circ|Bounce|Elastic', labels.join('|'))
+  const boxes = await page.getByTestId('ease-options').locator('button').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))
+  check('each easing is a comfortable touch target', boxes.every((h) => h >= 40))
+  await page.getByTestId('ease-options').getByRole('button', { name: 'Bounce' }).tap()
+  await settle(page, 250)
+  check('picking one stores it and marks it', (await timeline()).tracks[0].keys[1].ease === 'bounce' && (await page.getByTestId('ease-options').locator('[data-ease=bounce]').getAttribute('aria-pressed')) === 'true')
+  await page.getByRole('button', { name: 'One frame later' }).tap()
+  await settle(page, 300)
+  check('the pane stays open and follows the keyframe when its time changes', (await page.getByTestId('pane').count()) === 1 && (await timeline()).tracks[0].keys[1].t === 5.033, JSON.stringify((await timeline()).tracks[0].keys.map((k) => k.t)))
+  await page.getByTestId('m-key-delete').tap()
+  await settle(page, 300)
+  check('deleting the keyframe closes its pane', (await page.getByTestId('pane').count()) === 0 && (await timeline()).tracks[0].keys.length === 1)
+
+  // Add a key at the playhead, then drag its diamond by touch
+  await page.getByRole('button', { name: /Add a keyframe for Position X/ }).tap()
+  await settle(page, 300)
+  tl = await timeline()
+  check('the plus button adds a keyframe at the playhead', tl.tracks[0].keys.length === 2)
+  {
+    const lane = await page.getByTestId('m-lane').boundingBox()
+    const pps = (lane.width - 20) / 10
+    const before = (await timeline()).tracks[0].keys[1].t
+    const d = await centre(page.getByTestId('m-lane').locator('[data-testid=keyframe]').nth(1))
+    await drag(page, cdp, d, { x: d.x - pps * 2, y: d.y }, { steps: 10 })
+    await settle(page, 500)
+    const after = (await timeline()).tracks[0].keys.map((k) => k.t)
+    check('dragging a diamond by touch moves the keyframe', after.length === 2 && Math.abs(after[1] - (before - 2)) < 0.1, `${before} -> ${after.join(', ')}`)
+  }
+
+  // A key added after picking an easing starts with it
+  await page.getByTestId('m-lane').locator('[data-testid=keyframe]').nth(1).tap()
+  await settle(page)
+  await page.getByTestId('ease-options').getByRole('button', { name: 'Bounce' }).tap()
+  await page.getByRole('button', { name: 'Back' }).tap()
+  await settle(page, 300)
+  await page.evaluate(() => window.__gt.playback.setState({ playhead: 9 }))
+  await page.getByRole('button', { name: /Add a keyframe for Position X/ }).tap()
+  await settle(page, 300)
+  {
+    const keys = (await timeline()).tracks[0].keys
+    check('a keyframe added after picking an easing starts with that easing', keys.length === 3 && keys[2].t === 9 && keys[2].ease === 'bounce', JSON.stringify(keys.map((k) => [k.t, k.ease])))
+  }
+
+  // Play
+  await page.evaluate(() => window.__gt.playback.setState({ playhead: 0 }))
+  await page.getByTestId('m-play').tap()
+  await page.waitForTimeout(800)
+  const t1 = await playhead()
+  check('Play moves the playhead with the clock', t1 > 0.4, `playhead ${t1}`)
+  await page.getByTestId('m-play').tap()
+  const held = await playhead()
+  await page.waitForTimeout(300)
+  check('and Pause stops it', (await playhead()) === held && (await page.getByTestId('m-play').getAttribute('aria-label')) === 'Play')
+
+  // Clock off, from the Timeline tab
+  await page.getByRole('button', { name: 'Stop animating Position X' }).tap()
+  await settle(page, 400)
+  check('turning the clock off removes the track and the strip', (await timeline()).tracks.length === 0 && (await page.getByTestId('scrub-strip').count()) === 0 && (await page.getByTestId('m-timeline-hint').isVisible()))
+  await canvasClear(page, 'after the last animation is removed')
+
+  // Duration and frame rate live in the Canvas tab
+  await openTab('Canvas')
+  check('the Canvas tab has the animation settings', (await page.getByTestId('animation-panel').isVisible()) && (await page.getByRole('textbox', { name: 'Duration value' }).inputValue()) === '10')
+  await resetAnimation()
+  await openTab('Colors')
+}
+
+// =============================================================================================
 // 9. Export from the Export tab
 // =============================================================================================
 console.log('\n# export')
@@ -628,6 +794,56 @@ for (const [w, h] of [[360, 640], [768, 1024], [320, 568]]) {
 }
 
 // =============================================================================================
+// 11b. The rule with the scrub strip, in every sheet state, at every size
+// =============================================================================================
+for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [320, 568]]) {
+  console.log(`\n# ${w}x${h}, with something animated`)
+  app = await open(w, h)
+  page = app.page
+  await page.evaluate(() => {
+    const gt = window.__gt
+    const st = gt.store.getState()
+    st.armProperty({ owner: 'layer', id: 'blue', field: 'x' }, { label: 'Position X' })
+    gt.playback.setState({ playhead: 2 })
+    st.patchLayer('blue', { x: 0.3 })
+    gt.playback.setState({ playhead: 0, selectedKey: null })
+  })
+  await settle(page, 400)
+  check(`the scrub strip is there at ${w}x${h}`, await page.getByTestId('scrub-strip').isVisible())
+  for (const tab of ['Colors', 'Effects', 'Timeline', 'Canvas', 'Export']) {
+    await page.getByRole('tab', { name: tab }).tap()
+    await settle(page, 350)
+    if ((await snapOf(page)) === 'closed') {
+      await page.getByRole('tab', { name: tab }).tap()
+      await settle(page, 350)
+    }
+    await canvasClear(page, `${w}x${h} strip, ${tab} half`)
+    await page.getByTestId('sheet-handle').tap()
+    await settle(page, 350)
+    await canvasClear(page, `${w}x${h} strip, ${tab} tall`)
+    if (tab === 'Timeline') {
+      await page.getByTestId('m-lane').locator('[data-testid=keyframe]').first().tap()
+      await settle(page, 350)
+      await canvasClear(page, `${w}x${h} strip, keyframe pane, tall`)
+      await page.getByRole('button', { name: 'Back' }).tap()
+      await settle(page, 300)
+    }
+    await page.getByTestId('sheet-handle').tap()
+    await settle(page, 300)
+  }
+  await page.getByRole('tab', { name: 'Timeline' }).tap()
+  await settle(page, 350)
+  if ((await snapOf(page)) !== 'closed') {
+    await page.getByRole('tab', { name: 'Timeline' }).tap()
+    await settle(page, 350)
+  }
+  const closedWithStrip = await canvasClear(page, `${w}x${h} strip, sheet closed`)
+  check(`the strip stays with the sheet closed at ${w}x${h}`, closedWithStrip.sheet.h === 0 && (await page.getByTestId('scrub-strip').isVisible()))
+  await page.screenshot({ path: path.join(OUT_DIR, `strip-${w}x${h}.png`) })
+  await app.context.close()
+}
+
+// =============================================================================================
 // 12. Landscape phone: the sheet docks to the side
 // =============================================================================================
 console.log('\n# landscape phone (844x390)')
@@ -638,8 +854,8 @@ check('side layout on a landscape phone', (await page.getByTestId('mobile-app').
 check('the tab bar becomes a vertical rail', (await page.getByTestId('tab-bar').getAttribute('aria-orientation')) === 'vertical')
 {
   const rail = await page.getByTestId('tab-bar').boundingBox()
-  const tabs = await Promise.all(['colors', 'effects', 'canvas', 'export'].map((t) => page.getByTestId(`tab-${t}`).boundingBox()))
-  check('all four tabs fit on screen', tabs.every((b) => b.y >= 0 && b.y + b.height <= 390) && rail.width <= 70)
+  const tabs = await Promise.all(['colors', 'effects', 'timeline', 'canvas', 'export'].map((t) => page.getByTestId(`tab-${t}`).boundingBox()))
+  check('all five tabs fit on screen', tabs.every((b) => b.y >= 0 && b.y + b.height <= 390) && rail.width <= 70)
 }
 await canvasClear(page, 'landscape, Colors', 'side')
 await page.getByTestId('m-layer-row').first().getByTestId('row-open').tap()
@@ -667,6 +883,25 @@ await settle(page, 350)
   await drag(page, app.cdp, g0, { x: g0.x, y: g2.y + 20 })
   await settle(page, 300)
   check('touch reorder works in the side dock', (await settings(page)).layers[0].id === ids0.at(-1))
+}
+{
+  // With something animated the strip sits under the canvas, and the dock still stays beside it.
+  await page.evaluate(() => {
+    const gt = window.__gt
+    gt.store.getState().armProperty({ owner: 'layer', id: 'blue', field: 'x' }, { label: 'Position X' })
+  })
+  await settle(page, 350)
+  check('landscape: the strip sits under the canvas, not under the dock', await page.getByTestId('scrub-strip').isVisible())
+  {
+    const strip = await page.getByTestId('scrub-strip').boundingBox()
+    const dock = await page.getByTestId('sheet').boundingBox()
+    check('landscape: the strip ends where the dock begins', strip.x + strip.width <= dock.x + 1, `${Math.round(strip.x + strip.width)} <= ${Math.round(dock.x)}`)
+  }
+  await canvasClear(page, 'landscape, with the strip', 'side')
+  await page.getByRole('tab', { name: 'Timeline' }).tap()
+  await settle(page, 350)
+  await canvasClear(page, 'landscape, Timeline tab', 'side')
+  await page.evaluate(() => window.__gt.store.getState().replaceSettings(window.__gt.defaults()))
 }
 await page.screenshot({ path: path.join(OUT_DIR, 'landscape.png') })
 await app.context.close()

@@ -24,8 +24,6 @@ export interface RenderOptions {
   target: RenderTarget | null
   width: number
   height: number
-  /** Seconds. Stills use 0; every time-dependent effect reads only this value. */
-  time?: number
   /** Output premultiplied alpha (canvas) instead of straight alpha (readback). */
   premultiplied?: boolean
 }
@@ -198,7 +196,7 @@ export class GradientEngine {
     this.quad.render(this.renderer)
   }
 
-  render({ target, width, height, time = 0, premultiplied = false }: RenderOptions) {
+  render({ target, width, height, premultiplied = false }: RenderOptions) {
     const s = this.settings
     if (!s || !this.outputMaterial || !this.setPremultiplied) return
     configureRenderer(this.renderer)
@@ -211,11 +209,10 @@ export class GradientEngine {
     const { ctx } = this
     ctx.res.value.set(w, h)
     ctx.aspect.value = w / h
-    ctx.time.value = time
     ctx.seed.value = s.seed
     ctx.unit.value = h / 1000
 
-    const frame: FrameInfo = { width: w, height: h, aspect: w / h, time }
+    const frame: FrameInfo = { width: w, height: h, aspect: w / h }
     for (const update of this.updaters) update(s, frame)
     this.setPremultiplied(premultiplied)
     for (const step of this.steps) step.prepare?.(w, h)

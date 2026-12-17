@@ -11,7 +11,13 @@ export function useDocumentActions() {
   const patchRoot = useStore((s) => s.patchRoot)
 
   const copyLink = async () => {
-    const url = `${location.origin}${location.pathname}#s=${encodeShare(useStore.getState().settings)}`
+    let url: string
+    try {
+      url = `${location.origin}${location.pathname}#s=${encodeShare(useStore.getState().settings)}`
+    } catch {
+      toast.error('This document is too large for a share link', { description: 'Save it as a JSON file instead.' })
+      return
+    }
     try {
       await navigator.clipboard.writeText(url)
       toast.success('Share link copied')

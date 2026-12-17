@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { usePlayback } from '@/state/playback'
 import { useStore } from '@/state/store'
 
 const SAMPLE_FRAMES = 10
@@ -11,7 +12,10 @@ const REDUCED_SCALE = 0.6
  * The full scale returns as soon as the interaction ends.
  */
 export function useAdaptiveInteraction() {
-  const interacting = useStore((s) => s.interacting)
+  const dragging = useStore((s) => s.interacting)
+  const playing = usePlayback((s) => s.playing)
+  // Playing an animation is as demanding as a drag: drop the render scale if frames can't keep up.
+  const interacting = dragging || playing
 
   useEffect(() => {
     const { setInteractionScale } = useStore.getState()

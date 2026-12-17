@@ -14,9 +14,8 @@ export interface Warp2DModule {
 export function createWarp2D(ctx: Ctx, type: Warp2D['type']): Warp2DModule {
   const amount = uniform(0)
   const scale = uniform(1)
-  const speed = uniform(0)
+  const phase = uniform(0)
   const octaves = uniform(1)
-  const phase = ctx.time.mul(speed)
   const seedA = ctx.seed.mul(1.37)
   const seedB = ctx.seed.mul(2.11)
 
@@ -59,7 +58,7 @@ export function createWarp2D(ctx: Ctx, type: Warp2D['type']): Warp2DModule {
   const setParams = (w: Warp2D) => {
     amount.value = w.amount
     scale.value = w.scale
-    speed.value = w.speed
+    phase.value = w.phase
     octaves.value = w.octaves
   }
   return { apply, setParams }
@@ -88,10 +87,10 @@ export function createWarp3D(ctx: Ctx): Warp3DModule {
   const zoom = uniform(1)
   const displace = uniform(0.2)
   const scale = uniform(1.5)
-  const speed = uniform(0.2)
+  const phase = uniform(0)
   const shade = uniform(0.5)
   const fresnel = uniform(0.3)
-  const t = ctx.time.mul(speed).add(ctx.seed.mul(0.61))
+  const t = phase.add(ctx.seed.mul(0.61))
 
   const height = (u: N, v: N): N => {
     const a = noise3(vec3(u.mul(scale), v.mul(scale), t))
@@ -148,7 +147,7 @@ export function createWarp3D(ctx: Ctx): Warp3DModule {
     zoom.value = w.zoom
     displace.value = w.displace
     scale.value = w.scale
-    speed.value = w.speed
+    phase.value = w.phase
     shade.value = w.shade
     fresnel.value = w.fresnel
   }

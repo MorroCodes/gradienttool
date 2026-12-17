@@ -7,6 +7,7 @@ import {
   Link2Icon,
   Loader2Icon,
   DownloadIcon,
+  PanelBottomIcon,
   PanelRightIcon,
   WifiOffIcon,
   RedoIcon,
@@ -26,6 +27,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { PRESETS } from '@/state/defaults'
+import { usePlayback } from '@/state/playback'
 import { selectQuality, useStore, type QualitySetting } from '@/state/store'
 import { useInstallPrompt, useOnline } from '@/pwa'
 import { useDocumentActions } from './documentActions'
@@ -41,6 +43,8 @@ export function Toolbar() {
   const setShowHandles = useStore((s) => s.setShowHandles)
   const showRightPanel = useStore((s) => s.showRightPanel)
   const setShowRightPanel = useStore((s) => s.setShowRightPanel)
+  const showTimeline = usePlayback((s) => s.showTimeline)
+  const setShowTimeline = usePlayback((s) => s.setShowTimeline)
   const quality = useStore((s) => s.prefs.quality)
   const effective = useStore(selectQuality)
   const setQuality = useStore((s) => s.setQuality)
@@ -60,7 +64,7 @@ export function Toolbar() {
   }
 
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 border-b bg-neutral-900/80 px-3" data-testid="toolbar">
+    <div className="@container flex h-12 shrink-0 items-center gap-1 border-b bg-neutral-900/80 px-3" data-testid="toolbar">
       <Button variant="ghost" size="icon-sm" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}>
         <UndoIcon />
       </Button>
@@ -87,9 +91,11 @@ export function Toolbar() {
         variant="ghost"
         size="sm"
         title="New random palette and composition"
+        aria-label="Randomise"
         onClick={randomise}
       >
-        <DicesIcon data-icon="inline-start" /> Randomise
+        {/* Icon only when the column is narrow (the sidebars take most of a small window). */}
+        <DicesIcon data-icon="inline-start" /> <span className="hidden @min-[740px]:inline">Randomise</span>
       </Button>
 
       <DropdownMenu>
@@ -136,7 +142,7 @@ export function Toolbar() {
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Preview resolution. Export always renders at full size.">
           {benchmark === 'running' ? <Loader2Icon className="size-3.5 animate-spin" /> : <GaugeIcon className="size-3.5" />}
           <Select value={quality} items={qualityItems} onValueChange={(v) => v && changeQuality(v as QualitySetting)}>
-            <SelectTrigger size="sm" aria-label="Preview quality" className="w-36 text-xs" data-testid="quality-select">
+            <SelectTrigger size="sm" aria-label="Preview quality" className="w-28 text-xs @min-[740px]:w-36" data-testid="quality-select">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -164,6 +170,17 @@ export function Toolbar() {
         >
           {backend === 'unknown' ? '…' : backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}
         </span>
+        <Button
+          variant={showTimeline ? 'secondary' : 'ghost'}
+          size="icon-sm"
+          aria-label="Toggle timeline"
+          aria-pressed={showTimeline}
+          title="Show or hide the animation timeline"
+          data-testid="toggle-timeline"
+          onClick={() => setShowTimeline(!showTimeline)}
+        >
+          <PanelBottomIcon />
+        </Button>
         <Button
           variant={showRightPanel ? 'secondary' : 'ghost'}
           size="icon-sm"

@@ -1,4 +1,4 @@
-import { FrameIcon, PaletteIcon, SparklesIcon, DownloadIcon, type LucideIcon } from 'lucide-react'
+import { ClockIcon, FrameIcon, PaletteIcon, SparklesIcon, DownloadIcon, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
 import { useMobileNav, TABS, type Tab } from './mobileNav'
@@ -7,6 +7,7 @@ import { tabSummaries } from './tabSummaries'
 const TAB_META: Record<Tab, { label: string; icon: LucideIcon }> = {
   colors: { label: 'Colors', icon: PaletteIcon },
   effects: { label: 'Effects', icon: SparklesIcon },
+  timeline: { label: 'Timeline', icon: ClockIcon },
   canvas: { label: 'Canvas', icon: FrameIcon },
   export: { label: 'Export', icon: DownloadIcon },
 }
@@ -29,7 +30,7 @@ export function TabBar({ orientation }: { orientation: 'horizontal' | 'vertical'
       data-testid="tab-bar"
       className={cn(
         'shrink-0 border-sidebar-border bg-sidebar text-sidebar-foreground',
-        vertical ? 'flex w-16 flex-col justify-center border-l' : 'grid grid-cols-4 border-t pb-[env(safe-area-inset-bottom)]',
+        vertical ? 'flex w-16 flex-col justify-center border-l' : 'grid grid-cols-5 border-t pb-[env(safe-area-inset-bottom)]',
       )}
     >
       {TABS.map((t) => {

@@ -18,7 +18,7 @@ export function Warp2DPanel({ effect }: { effect: Effect<'warp2d'> }) {
       <NumField effect={effect} field="amount" label="Amount" min={0} max={0.6} step={0.005} />
       <NumField effect={effect} field="scale" label="Scale" min={0.2} max={5} step={0.05} />
       <NumField effect={effect} field="octaves" label="Detail" min={1} max={4} step={0.1} />
-      <NumField effect={effect} field="speed" label="Speed" min={0} max={2} step={0.01} />
+      <NumField effect={effect} field="phase" label="Flow" min={-20} max={20} step={0.01} />
     </FieldGroup>
   )
 }
@@ -33,7 +33,7 @@ export function Warp3DPanel({ effect }: { effect: Effect<'warp3d'> }) {
       <NumField effect={effect} field="zoom" label="Zoom" min={0.3} max={3} step={0.01} />
       <NumField effect={effect} field="displace" label="Displacement" min={0} max={0.6} step={0.005} />
       <NumField effect={effect} field="scale" label="Wave scale" min={0.2} max={6} step={0.05} />
-      <NumField effect={effect} field="speed" label="Phase speed" min={0} max={2} step={0.01} />
+      <NumField effect={effect} field="phase" label="Wave phase" min={-20} max={20} step={0.01} />
       <NumField effect={effect} field="shade" label="Shading" min={0} max={2} step={0.01} />
       <NumField effect={effect} field="lightAngle" label="Light angle" min={0} max={360} step={1} unit="°" />
       <NumField effect={effect} field="lightHeight" label="Light height" min={0.05} max={1} step={0.01} />
@@ -78,7 +78,7 @@ export function GlitchPanel({ effect }: { effect: Effect<'glitch'> }) {
       <NumField effect={effect} field="shift" label="Displacement" min={0} max={0.3} step={0.002} />
       <NumField effect={effect} field="rgb" label="RGB split" min={0} max={2} step={0.01} />
       <NumField effect={effect} field="scanlines" label="Scanlines" min={0} max={1} step={0.01} />
-      <NumField effect={effect} field="speed" label="Speed" min={0} max={4} step={0.05} />
+      <NumField effect={effect} field="shuffle" label="Shuffle" min={0} max={400} step={1} />
     </FieldGroup>
   )
 }

@@ -5,7 +5,6 @@ export interface Ctx {
   /** Render size in pixels. */
   res: N
   aspect: N
-  time: N
   seed: N
   /** Render height divided by 1000: converts "reference pixels" to real pixels. */
   unit: N
@@ -14,7 +13,6 @@ export interface Ctx {
 export const createCtx = (): Ctx => ({
   res: uniform(new Vector2(1, 1)),
   aspect: uniform(1),
-  time: uniform(0),
   seed: uniform(0),
   unit: uniform(1),
 })

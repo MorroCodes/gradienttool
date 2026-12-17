@@ -11,7 +11,9 @@ import { cn } from '@/lib/utils'
 import { revealInScroller } from '@/lib/scroll'
 import { clamp, parseHex } from '@/state/normalize'
 import { useStore } from '@/state/store'
-import type { Effect, EffectType } from '@/state/types'
+import type { Effect, EffectType, TrackTarget } from '@/state/types'
+import { AnimateButton } from './AnimateButton'
+import { useAnimatedValue } from './useAnimated'
 
 const eyeDropperSupported = typeof window !== 'undefined' && 'EyeDropper' in window
 
@@ -30,10 +32,13 @@ interface SliderProps {
   disabled?: boolean
   /** Display multiplier, e.g. 100 for 0..1 values shown as percentages. */
   displayScale?: number
+  /** The property this slider sets, when it can be animated: shows a clock and follows the playhead. */
+  animation?: TrackTarget
   onChange: (v: number) => void
 }
 
-export function SliderField({ label, value, min, max, step = 0.01, unit, disabled, displayScale = 1, onChange }: SliderProps) {
+export function SliderField({ label, value: base, min, max, step = 0.01, unit, disabled, displayScale = 1, animation, onChange }: SliderProps) {
+  const value = useAnimatedValue(animation, base)
   const setInteracting = useStore((s) => s.setInteracting)
   const shown = trimNumber(value * displayScale, step * displayScale)
   const [draft, setDraft] = useState<string | null>(null)
@@ -63,6 +68,7 @@ export function SliderField({ label, value, min, max, step = 0.01, unit, disable
             }}
           />
           {unit && <span className="w-3 font-mono text-muted-foreground">{unit}</span>}
+          {animation && <AnimateButton target={animation} label={label} range={{ min, max, step }} />}
         </span>
       </div>
       <Slider
@@ -94,9 +100,12 @@ interface ColorFieldProps {
   value: string
   onChange: (hex: string) => void
   compact?: boolean
+  /** The property this colour sets, when it can be animated: shows a clock and follows the playhead. */
+  animation?: TrackTarget
 }
 
-export function ColorField({ label, value, onChange, compact }: ColorFieldProps) {
+export function ColorField({ label, value: base, onChange, compact, animation }: ColorFieldProps) {
+  const value = useAnimatedValue(animation, base)
   // While typing, `draft` holds the partial text; it is cleared once a valid colour is applied.
   const [draft, setDraft] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -153,6 +162,7 @@ export function ColorField({ label, value, onChange, compact }: ColorFieldProps)
             </Popover>
           )}
           <Input aria-label={`${label} hex value`} className="h-7 w-[5.5rem] px-2 font-mono text-xs uppercase" value={text} onChange={(e) => apply(e.target.value)} maxLength={7} />
+          {animation && <AnimateButton target={animation} label={label} />}
         </div>
       </div>
       {inline && expanded && (
@@ -225,7 +235,7 @@ export function NumField<T extends EffectType>({
   ...rest
 }: BoundBase<T> & { field: KeysOfType<Effect<T>, number>; min: number; max: number; step?: number; unit?: string; displayScale?: number; disabled?: boolean }) {
   const patch = usePatchEffect(effect)
-  return <SliderField label={label} value={valueOf(effect, field as string) as number} onChange={(v) => patch(field as string, v)} {...rest} />
+  return <SliderField label={label} value={valueOf(effect, field as string) as number} animation={{ owner: 'effect', id: effect.id, field: field as string }} onChange={(v) => patch(field as string, v)} {...rest} />
 }
 
 export function BoolField<T extends EffectType>({ effect, field, label }: BoundBase<T> & { field: KeysOfType<Effect<T>, boolean> }) {
@@ -235,7 +245,7 @@ export function BoolField<T extends EffectType>({ effect, field, label }: BoundB
 
 export function HexField<T extends EffectType>({ effect, field, label }: BoundBase<T> & { field: KeysOfType<Effect<T>, string> }) {
   const patch = usePatchEffect(effect)
-  return <ColorField label={label} value={valueOf(effect, field as string) as string} onChange={(v) => patch(field as string, v)} />
+  return <ColorField label={label} value={valueOf(effect, field as string) as string} animation={{ owner: 'effect', id: effect.id, field: field as string }} onChange={(v) => patch(field as string, v)} />
 }
 
 export function EnumField<T extends EffectType, V extends string>({

@@ -1,4 +1,4 @@
-import type { ColorLayer, Effect, EffectParams, EffectType, Settings } from './types'
+import { DEFAULT_DURATION, DEFAULT_FPS, type ColorLayer, type Effect, type EffectParams, type EffectType, type Settings, type Timeline } from './types'
 
 let counter = 0
 export const uid = () => `l${Date.now().toString(36)}${(counter++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
@@ -22,7 +22,7 @@ export const makeLayer = (partial: Partial<ColorLayer> = {}): ColorLayer => ({
 
 /** Parameters a freshly added effect starts with. */
 export const EFFECT_DEFAULTS: { [K in EffectType]: EffectParams[K] } = {
-  warp2d: { enabled: true, type: 'liquid', amount: 0.16, scale: 1.2, speed: 0.15, octaves: 2 },
+  warp2d: { enabled: true, type: 'liquid', amount: 0.16, scale: 1.2, phase: 0, octaves: 2 },
   warp3d: {
     enabled: true,
     rotateX: 35,
@@ -32,7 +32,7 @@ export const EFFECT_DEFAULTS: { [K in EffectType]: EffectParams[K] } = {
     zoom: 1,
     displace: 0.18,
     scale: 1.6,
-    speed: 0.2,
+    phase: 0,
     shade: 0.6,
     lightAngle: 45,
     lightHeight: 0.6,
@@ -40,7 +40,7 @@ export const EFFECT_DEFAULTS: { [K in EffectType]: EffectParams[K] } = {
   },
   lens: { enabled: true, amount: 0.5, zoom: 1, repeat: true, cx: 0.5, cy: 0.5 },
   fluted: { enabled: true, count: 28, angle: 0, strength: 0.75, profile: 'round', frost: 0.15, highlight: 0, gap: 0.25 },
-  glitch: { enabled: true, amount: 0.35, slices: 24, shift: 0.06, rgb: 0.35, scanlines: 0.2, speed: 1 },
+  glitch: { enabled: true, amount: 0.35, slices: 24, shift: 0.06, rgb: 0.35, scanlines: 0.2, shuffle: 0 },
   chromatic: { enabled: true, mode: 'radial', amount: 0.012, angle: 0, cx: 0.5, cy: 0.5, spectral: true },
   glow: { enabled: true, intensity: 0.9, threshold: 0.25, radius: 0.7, softness: 0.6, tint: '#fff2e0', blend: 'add' },
   vignette: { enabled: true, intensity: 0.5, radius: 0.85, softness: 0.6, roundness: 0.5, cx: 0.5, cy: 0.5, hex: '#000000', blend: 'multiply' },
@@ -51,6 +51,8 @@ export const EFFECT_DEFAULTS: { [K in EffectType]: EffectParams[K] } = {
 
 export const makeEffect = <T extends EffectType>(type: T, over: Partial<EffectParams[T]> = {}, id = uid()): Effect<T> =>
   ({ id, kind: type, ...EFFECT_DEFAULTS[type], ...over }) as Effect<T>
+
+export const createTimeline = (partial: Partial<Timeline> = {}): Timeline => ({ duration: DEFAULT_DURATION, fps: DEFAULT_FPS, tracks: [], ...partial })
 
 export const createDefaultSettings = (): Settings => ({
   version: 2,
@@ -66,6 +68,7 @@ export const createDefaultSettings = (): Settings => ({
   ],
   effects: [makeEffect('warp2d', {}, 'fx-warp'), makeEffect('glow', {}, 'fx-glow'), makeEffect('grain', {}, 'fx-grain')],
   effectsHidden: false,
+  timeline: createTimeline(),
 })
 
 const layers = (...l: Partial<ColorLayer>[]) => l.map((p) => makeLayer(p))
@@ -90,7 +93,7 @@ export const PRESETS: Preset[] = [
           { hex: '#ff6ad5', x: 0.5, y: 0.95, size: 0.45, feather: 0.9, blend: 'screen', opacity: 0.85 },
         ),
         effects: [
-          makeEffect('warp2d', { type: 'noise', amount: 0.2, scale: 1.1, speed: 0.1, octaves: 3 }),
+          makeEffect('warp2d', { type: 'noise', amount: 0.2, scale: 1.1, octaves: 3 }),
           makeEffect('fluted', { count: 22, strength: 0.85, frost: 0.2, highlight: 0.5, gap: 0.3 }),
           makeEffect('glow', { intensity: 0.5, threshold: 0.4, radius: 0.7, softness: 0.5, tint: '#ffffff' }),
           makeEffect('grain'),
@@ -110,7 +113,7 @@ export const PRESETS: Preset[] = [
         // Glass first, swirl second: the flutes themselves get twisted.
         effects: [
           makeEffect('fluted', { count: 30, strength: 1, frost: 0.2, highlight: 0.5, gap: 0.3 }),
-          makeEffect('warp2d', { type: 'swirl', amount: 0.3, scale: 0.9, speed: 0 }),
+          makeEffect('warp2d', { type: 'swirl', amount: 0.3, scale: 0.9 }),
           makeEffect('glow', { intensity: 0.6, threshold: 0.3, radius: 0.7, softness: 0.5 }),
           makeEffect('grain', { amount: 0.04 }),
         ],
@@ -127,7 +130,7 @@ export const PRESETS: Preset[] = [
           { hex: '#ffd23f', x: 0.5, y: 0.5, size: 0.4, feather: 0.7, blend: 'multiply', opacity: 0.9 },
         ),
         effects: [
-          makeEffect('warp2d', { type: 'sine', amount: 0.08, scale: 1.2, speed: 0.1, octaves: 2 }),
+          makeEffect('warp2d', { type: 'sine', amount: 0.08, scale: 1.2, octaves: 2 }),
           makeEffect('halftone', { mode: 'cmyk', size: 8, angle: 15, contrast: 1.1, ink: '#101018', paper: '#fff4e0' }),
         ],
       }),
@@ -142,7 +145,7 @@ export const PRESETS: Preset[] = [
           { hex: '#41c9ff', x: 0.75, y: 0.7, size: 0.6, feather: 0.95, blend: 'screen' },
         ),
         effects: [
-          makeEffect('warp2d', { type: 'liquid', amount: 0.18, scale: 1.2, speed: 0.1, octaves: 2 }),
+          makeEffect('warp2d', { type: 'liquid', amount: 0.18, scale: 1.2, octaves: 2 }),
           makeEffect('glow', { intensity: 0.5, threshold: 0.4, radius: 0.6, softness: 0.5, tint: '#ffffff' }),
           makeEffect('dither', { algorithm: 'bayer8', levels: 4, pixelSize: 3, shadow: '#120a2a', highlight: '#ffe9b8' }),
         ],

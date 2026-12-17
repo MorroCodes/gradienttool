@@ -89,12 +89,12 @@ export function createGlitchPass(ctx: Ctx, src: N, get: EffectGetter<'glitch'>, 
   const shift = uniform(0.05)
   const rgb = uniform(0.3)
   const scan = uniform(0.2)
-  const speed = uniform(1)
+  const shuffle = uniform(0)
 
   const node = Fn(() => {
     const uvN = uv()
     const slice = floor(uvN.y.mul(slices))
-    const stepT = floor(ctx.time.mul(speed).mul(8))
+    const stepT = floor(shuffle)
     const seed = ctx.seed.add(salt * 977)
     const r1 = hash2(slice, stepT, seed)
     const active = step(r1, amount)
@@ -121,7 +121,7 @@ export function createGlitchPass(ctx: Ctx, src: N, get: EffectGetter<'glitch'>, 
       shift.value = g.shift
       rgb.value = g.rgb
       scan.value = g.scanlines
-      speed.value = g.speed
+      shuffle.value = Math.max(0, g.shuffle)
     },
   }
 }

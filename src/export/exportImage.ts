@@ -1,4 +1,6 @@
 import { getMaxTextureSize, whenRenderer } from '@/gl/renderer'
+import { resolveSettings } from '@/state/animation'
+import { usePlayback } from '@/state/playback'
 import { useStore } from '@/state/store'
 import { downloadBlob, encodeImage, extensionFor } from './encode'
 import { exportSize } from './size'
@@ -37,7 +39,7 @@ async function renderCurrent(scale: number, onPhase?: (phase: ExportPhase) => vo
   onPhase?.('rendering')
   // Loaded on demand: pulls in three.js, which the rest of the UI doesn't need.
   const { renderPixels } = await import('./raster')
-  const image = await renderPixels(renderer, settings, size.width, size.height, 0)
+  const image = await renderPixels(renderer, settings, size.width, size.height, usePlayback.getState().playhead)
   return { image, size, settings }
 }
 
@@ -61,7 +63,7 @@ export async function exportSvg({ onPhase }: ExportOptions = {}): Promise<Export
 
   if (svgMode === 'native') {
     const { settings } = useStore.getState()
-    const { svg, dropped } = buildSvg(settings, settings.width, settings.height)
+    const { svg, dropped } = buildSvg(resolveSettings(settings, usePlayback.getState().playhead), settings.width, settings.height)
     const blob = new Blob([svg], { type: 'image/svg+xml' })
     const filename = `gradient-${settings.width}x${settings.height}.svg`
     downloadBlob(blob, filename)

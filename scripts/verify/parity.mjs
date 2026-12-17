@@ -4,6 +4,9 @@
  *   2. Effect order and repeats actually change the picture.
  *   3. A warp or lens at the top of the stack (folded into the gradient) matches the same effect run as a post-pass.
  *   4. A hidden effect stack renders exactly like an empty one (also when its first effects would have been folded).
+ *   5. Animation: a keyframed document at time t equals the same values rendered as a plain static document, frames differ over
+ *      time, an animated frost value never leaves the cheap-to-compile range, and an animated frame at 400px and at 1600px
+ *      wide agree as well as a still does (animation adds no resolution dependence).
  *
  *   node parity.mjs [--out DIR] [--sheet]
  * With --out, every render is written as a PNG; with --sheet a contact sheet per backend is built too.
@@ -20,7 +23,11 @@ const wantSheet = args.includes('--sheet')
 const W = 640
 const H = 400
 
-/** name -> { preset?, effects?: [kind, overrides?][] }. No `effects` means "the preset's own stack". */
+/**
+ * name -> { preset?, effects?: [kind, overrides?][], tracks?, at?, bake? }. No `effects` means "the preset's own stack".
+ * `tracks` animate properties (effects are addressed by their index in the stack), `at` is the time to render, and `bake`
+ * renders the values at that time as a plain document with no timeline.
+ */
 const CASES = {
   default: { preset: 'Sunset Glow' },
   'preset-aurora': { preset: 'Aurora Glass' },
@@ -39,15 +46,15 @@ const CASES = {
   'dither-blue': { effects: [['dither', { algorithm: 'blue', levels: 3, pixelSize: 2 }]] },
   'dither-noise': { effects: [['dither', { algorithm: 'noise', levels: 4 }]] },
   grain: { effects: [['grain', { amount: 0.2, mono: false }]] },
-  'fluted-then-swirl': { effects: [['fluted', { count: 24, strength: 1 }], ['warp2d', { type: 'swirl', amount: 0.3, speed: 0 }]] },
-  'swirl-then-fluted': { effects: [['warp2d', { type: 'swirl', amount: 0.3, speed: 0 }], ['fluted', { count: 24, strength: 1 }]] },
+  'fluted-then-swirl': { effects: [['fluted', { count: 24, strength: 1 }], ['warp2d', { type: 'swirl', amount: 0.3 }]] },
+  'swirl-then-fluted': { effects: [['warp2d', { type: 'swirl', amount: 0.3 }], ['fluted', { count: 24, strength: 1 }]] },
   'one-glow': { effects: [['glow', { intensity: 0.8 }]] },
   'two-glows': { effects: [['glow', { intensity: 0.8 }], ['glow', { intensity: 0.8 }]] },
   // A pass-through grain in front makes the warp a post-pass instead of folding it into the gradient.
   'fold-liquid': { effects: [['warp2d', { type: 'liquid' }]] },
   'post-liquid': { effects: [['grain', { amount: 0 }], ['warp2d', { type: 'liquid' }]] },
-  'fold-swirl': { effects: [['warp2d', { type: 'swirl', amount: 0.3, speed: 0 }]] },
-  'post-swirl': { effects: [['grain', { amount: 0 }], ['warp2d', { type: 'swirl', amount: 0.3, speed: 0 }]] },
+  'fold-swirl': { effects: [['warp2d', { type: 'swirl', amount: 0.3 }]] },
+  'post-swirl': { effects: [['grain', { amount: 0 }], ['warp2d', { type: 'swirl', amount: 0.3 }]] },
   'lens-barrel': { effects: [['fluted', { count: 20, strength: 0.6, highlight: 0, frost: 0 }], ['lens', { amount: 0.8 }]] },
   'lens-pincushion': { effects: [['fluted', { count: 20, strength: 0.6, highlight: 0, frost: 0 }], ['lens', { amount: -1, zoom: 1.2, cx: 0.3, cy: 0.6 }]] },
   'lens-globe': { effects: [['fluted', { count: 20, strength: 0.6, highlight: 0, frost: 0 }], ['lens', { amount: 0.9, zoom: 0.7, repeat: false }]] },
@@ -59,6 +66,26 @@ const CASES = {
   'hidden-folded': { effects: [['warp2d', { type: 'liquid' }], ['lens', { amount: 0.8, repeat: false }], ['glow']], hidden: true },
   'shown-stack': { effects: [['glow', { intensity: 1.6 }], ['fluted'], ['grain', { amount: 0.3 }]] },
   'post-lens': { effects: [['grain', { amount: 0 }], ['lens', { amount: 0.8, cx: 0.35, cy: 0.6 }]] },
+  // Animation. The keys at t = 0 hold the default document's own values, so 'anim-t0' must equal 'default-doc'.
+  'default-doc': {},
+  'anim-t0': { tracks: 'MOVE', at: 0 },
+  'anim-t2': { tracks: 'MOVE', at: 2 },
+  'anim-t2-static': { tracks: 'MOVE', at: 2, bake: true },
+  'anim-t4': { tracks: 'MOVE', at: 4 },
+  'frost-t0': { effects: [['fluted', { frost: 0.3 }]], tracks: 'FROST', at: 0 },
+  'frost-t4': { effects: [['fluted', { frost: 0.3 }]], tracks: 'FROST', at: 4 },
+  'frost-none': { effects: [['fluted', { frost: 0 }]] },
+  'frost-static-0.6': { effects: [['fluted', { frost: 0.6 }]] },
+}
+
+const TRACKS = {
+  MOVE: [
+    { owner: 'layer', id: 'blue', field: 'x', keys: [[0, 0.86], [4, 0.2]] },
+    { owner: 'layer', id: 'red', field: 'hex', keys: [[0, '#ff2a3f'], [4, '#22ddaa']] },
+    { owner: 'effect', index: 0, field: 'phase', keys: [[0, 0], [4, 5]] },
+    { owner: 'effect', index: 1, field: 'intensity', keys: [[0, 0.9], [4, 2]] },
+  ],
+  FROST: [{ owner: 'effect', index: 0, field: 'frost', keys: [[0, 0], [4, 0.6]] }],
 }
 
 async function renderAll(backend) {
@@ -71,22 +98,73 @@ async function renderAll(backend) {
       async ({ spec, w, h }) => {
         const gt = window.__gt
         const base = spec.preset ? gt.presets.find((p) => p.name === spec.preset).build() : gt.defaults()
-        const settings = { ...base, width: w, height: h }
+        let settings = { ...base, width: w, height: h }
         if (spec.effects) settings.effects = spec.effects.map(([kind, over]) => gt.makeEffect(kind, over ?? {}))
         if (spec.hidden) settings.effectsHidden = true
-        const img = await gt.renderPixels(gt.gl, settings, w, h, 0)
+        let time = spec.at ?? 0
+        if (spec.tracks) {
+          settings.timeline = {
+            duration: 10,
+            fps: 30,
+            tracks: spec.tracks.map((t, i) => ({
+              id: `tr${i}`,
+              target: { owner: t.owner, id: t.owner === 'layer' ? t.id : settings.effects[t.index].id, field: t.field },
+              keys: t.keys.map(([at, value]) => ({ t: at, value, ease: 'linear' })),
+            })),
+          }
+        }
+        if (spec.bake) {
+          settings = { ...gt.resolveSettings(settings, time), timeline: { ...settings.timeline, tracks: [] } }
+          time = 0
+        }
+        const img = await gt.renderPixels(gt.gl, settings, w, h, time)
         const canvas = document.createElement('canvas')
         canvas.width = w
         canvas.height = h
         canvas.getContext('2d').putImageData(new ImageData(img.data, w, h), 0, 0)
         return canvas.toDataURL('image/png')
       },
-      { spec, w: W, h: H },
+      { spec: { ...spec, tracks: spec.tracks && TRACKS[spec.tracks] }, w: W, h: H },
     )
     images[name] = Buffer.from(dataUrl.split(',')[1], 'base64')
   }
   await browser.close()
   return { images, errors }
+}
+
+/** The same animated document, and its values baked into a still, rendered 400px and 1600px wide on `backend`. */
+async function renderResolutionPairs(backend) {
+  const browser = await launch(backend)
+  const { page } = await openApp(browser, backend, { viewport: { width: 1000, height: 650 } })
+  await page.waitForTimeout(500)
+  const out = await page.evaluate(
+    async ({ tracks }) => {
+      const gt = window.__gt
+      const animated = { ...gt.defaults(), effects: [gt.makeEffect('warp2d', { amount: 0.2 }), gt.makeEffect('glow')] }
+      animated.timeline = {
+        duration: 10,
+        fps: 30,
+        tracks: tracks.map((t, i) => ({
+          id: `tr${i}`,
+          target: { owner: t.owner, id: t.owner === 'layer' ? t.id : animated.effects[t.index].id, field: t.field },
+          keys: t.keys.map(([at, value]) => ({ t: at, value, ease: 'linear' })),
+        })),
+      }
+      const still = { ...gt.resolveSettings(animated, 2), timeline: { ...animated.timeline, tracks: [] } }
+      const shoot = async (settings, w, h, time) => {
+        const img = await gt.renderPixels(gt.gl, { ...settings, width: w, height: h }, w, h, time)
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        canvas.getContext('2d').putImageData(new ImageData(img.data, w, h), 0, 0)
+        return canvas.toDataURL('image/png')
+      }
+      return { a400: await shoot(animated, 400, 250, 2), a1600: await shoot(animated, 1600, 1000, 2), s400: await shoot(still, 400, 250, 0), s1600: await shoot(still, 1600, 1000, 0) }
+    },
+    { tracks: TRACKS.MOVE },
+  )
+  await browser.close()
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Buffer.from(v.split(',')[1], 'base64')]))
 }
 
 const raw = (png) => sharp(png).removeAlpha().raw().toBuffer()
@@ -153,6 +231,32 @@ for (const name of ['hidden-stack', 'hidden-folded']) {
 }
 const shownDiff = await meanAbsDiff(g['shown-stack'], g.empty)
 check('the same stack, shown, does change the picture', shownDiff > 5, `diff ${shownDiff.toFixed(2)}`)
+
+// 5. Animation.
+const at0 = await meanAbsDiff(g['anim-t0'], g['default-doc'])
+check('animated document at t = 0 equals the plain document', at0 < 0.01, `diff ${at0.toFixed(3)}`)
+const moved = await meanAbsDiff(g['anim-t0'], g['anim-t2'])
+check('the picture changes as time passes', moved > 3, `diff ${moved.toFixed(2)}`)
+const moved2 = await meanAbsDiff(g['anim-t2'], g['anim-t4'])
+check('and keeps changing', moved2 > 3, `diff ${moved2.toFixed(2)}`)
+for (const [name, imgs] of [['WebGPU', g], ['WebGL2', gl.images]]) {
+  const d = await meanAbsDiff(imgs['anim-t2'], imgs['anim-t2-static'])
+  check(`${name}: frame at t equals the same values as a still (preview = export)`, d < 0.01, `diff ${d.toFixed(4)}`)
+}
+const frostFloor = await meanAbsDiff(g['frost-t0'], g['frost-none'])
+check('animated frost at 0 looks like no frost (and stays in the cheap shader)', frostFloor < 0.3, `diff ${frostFloor.toFixed(3)}`)
+const frostEnd = await meanAbsDiff(g['frost-t4'], g['frost-static-0.6'])
+check('animated frost reaches its keyed value', frostEnd < 0.01, `diff ${frostEnd.toFixed(4)}`)
+const frostChange = await meanAbsDiff(g['frost-t0'], g['frost-t4'])
+check('frost visibly changes over time', frostChange > 0.1, `diff ${frostChange.toFixed(3)}`)
+
+{
+  const r = await renderResolutionPairs('webgpu')
+  const down = (big) => sharp(big).resize(400, 250, { kernel: 'lanczos3' }).png().toBuffer()
+  const animatedDiff = await meanAbsDiff(r.a400, await down(r.a1600))
+  const stillDiff = await meanAbsDiff(r.s400, await down(r.s1600))
+  check('an animated frame looks the same at 400px and 1600px (as a still does)', animatedDiff < 2 && Math.abs(animatedDiff - stillDiff) < 0.3, `animated ${animatedDiff.toFixed(3)}, still ${stillDiff.toFixed(3)}`)
+}
 
 check('no console errors (WebGPU)', gpu.errors.length === 0, gpu.errors.slice(0, 2).join(' | '))
 check('no console errors (WebGL2)', gl.errors.length === 0, gl.errors.slice(0, 2).join(' | '))

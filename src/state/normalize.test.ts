@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { createDefaultSettings } from './defaults'
-import { clampSize, DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings, parseHex } from './normalize'
-import { MAX_PIXELS, MAX_SIZE, MIN_SIZE, type Effect } from './types'
+import { createDefaultSettings, createTimeline } from './defaults'
+import { clampSize, DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings, normalizeSnapPrefs, parseHex } from './normalize'
+import { MAX_PIXELS, MAX_SIZE, MAX_TRACKS, MIN_SIZE, type Effect, type Settings, type Track } from './types'
 
 describe('parseHex', () => {
   it('accepts 6-digit, 3-digit and prefix-less colours', () => {
@@ -86,6 +86,22 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings({ effects: [{ id: 'g', kind: 'glow' }], effectsHidden: true }).effects).toHaveLength(1)
   })
 
+  it('drops the old speed fields and starts the new phase parameters at rest', () => {
+    const s = normalizeSettings({
+      effects: [
+        { id: 'a', kind: 'warp2d', amount: 0.3, speed: 1.5 },
+        { id: 'b', kind: 'warp3d', speed: 2 },
+        { id: 'c', kind: 'glitch', speed: 3 },
+      ],
+    })
+    const [warp2d, warp3d, glitch] = s.effects as [Effect<'warp2d'>, Effect<'warp3d'>, Effect<'glitch'>]
+    expect(warp2d.amount).toBe(0.3)
+    expect(warp2d.phase).toBe(0)
+    expect(warp3d.phase).toBe(0)
+    expect(glitch.shuffle).toBe(0)
+    for (const e of s.effects) expect('speed' in e).toBe(false)
+  })
+
   it('fills in missing lens fields from the defaults and keeps valid ones', () => {
     const s = normalizeSettings({ effects: [{ id: 'l', kind: 'lens', amount: -0.6, cx: 'left', repeat: false }] })
     expect(s.effects).toHaveLength(1)
@@ -144,5 +160,101 @@ describe('normalizeExportPrefs', () => {
     const p = normalizeExportPrefs({ format: 'gif', quality: 9, scale: 40, svgMode: 'fancy' })
     expect(p).toEqual({ ...DEFAULT_EXPORT_PREFS, quality: 1, scale: 4 })
     expect(normalizeExportPrefs({ quality: -3, scale: 0 })).toMatchObject({ quality: 0.1, scale: 1 })
+  })
+})
+
+describe('normalizeSettings: timeline', () => {
+  const withTracks = (tracks: unknown[], extra: object = {}) => normalizeSettings({ ...createDefaultSettings(), timeline: { duration: 10, fps: 30, tracks, ...extra } })
+  const x = (over: object = {}) => ({ id: 't1', target: { owner: 'layer', id: 'blue', field: 'x' }, range: { min: 0, max: 1, step: 0.01 }, keys: [{ t: 0, value: 0.2, ease: 'linear' }, { t: 2, value: 0.8, ease: 'bounce' }], ...over })
+
+  it('gives old documents an empty 10 second timeline at 30 fps', () => {
+    expect(normalizeSettings({}).timeline).toEqual({ duration: 10, fps: 30, tracks: [] })
+    expect(normalizeSettings({ layers: [] }).timeline).toEqual(createTimeline())
+    expect(normalizeSettings({ timeline: 'soon' }).timeline).toEqual(createTimeline())
+  })
+
+  it('keeps a valid animated document exactly as it is, also through JSON', () => {
+    const s: Settings = { ...createDefaultSettings(), timeline: createTimeline({ duration: 20, fps: 24, tracks: [x() as Track] }) }
+    expect(normalizeSettings(s)).toEqual(s)
+    expect(normalizeSettings(JSON.parse(JSON.stringify(s)))).toEqual(s)
+  })
+
+  it('drops tracks that point at nothing, at a field that cannot be animated, or at the wrong kind of value', () => {
+    const tracks = [
+      x({ id: 'ok' }),
+      x({ id: 'no-layer', target: { owner: 'layer', id: 'ghost', field: 'x' } }),
+      x({ id: 'no-field', target: { owner: 'layer', id: 'blue', field: 'wobble' } }),
+      x({ id: 'enum', target: { owner: 'layer', id: 'blue', field: 'shape' } }),
+      x({ id: 'kind', target: { owner: 'effect', id: 'fx-glow', field: 'kind' } }),
+      x({ id: 'flag', target: { owner: 'effect', id: 'fx-glow', field: 'enabled' } }),
+      x({ id: 'bad-owner', target: { owner: 'root', id: 'blue', field: 'x' } }),
+      x({ id: 'junk' , target: null }),
+      'nonsense',
+    ]
+    expect(withTracks(tracks).timeline.tracks.map((t) => t.id)).toEqual(['ok'])
+  })
+
+  it('sorts keys, lets the later of two keys at one time win, clamps times, and falls back to linear', () => {
+    const t = withTracks([
+      x({ keys: [{ t: 3, value: 0.3, ease: 'wobbly' }, { t: 1, value: 0.1, ease: 'circ' }, { t: 1, value: 0.9, ease: 'linear' }, { t: -4, value: 0.5, ease: 'linear' }, { t: 5000, value: 0.6, ease: 'linear' }] }),
+    ]).timeline.tracks[0]
+    expect(t.keys.map((k) => [k.t, k.value, k.ease])).toEqual([
+      [0, 0.5, 'linear'],
+      [1, 0.9, 'linear'],
+      [3, 0.3, 'linear'],
+      [120, 0.6, 'linear'],
+    ])
+  })
+
+  it('drops keys with the wrong kind of value, clamps numbers to the range, and drops a track left with no keys', () => {
+    const t = withTracks([x({ keys: [{ t: 0, value: 'red' }, { t: 1, value: 7 }, { t: 2, value: Number.NaN }, { t: 'soon', value: 0.2 }] }), x({ id: 'empty', target: { owner: 'layer', id: 'red', field: 'x' }, keys: [] })]).timeline.tracks
+    expect(t).toHaveLength(1)
+    expect(t[0].keys).toEqual([{ t: 1, value: 1, ease: 'linear' }])
+  })
+
+  it('normalises colour keys and refuses numbers on colour tracks', () => {
+    const t = withTracks([{ id: 'c', target: { owner: 'layer', id: 'blue', field: 'hex' }, keys: [{ t: 0, value: '#ABC' }, { t: 1, value: 4 }, { t: 2, value: 'nope' }, { t: 3, value: '#FF0000' }] }]).timeline.tracks[0]
+    expect(t.keys.map((k) => k.value)).toEqual(['#aabbcc', '#ff0000'])
+    expect(t.range).toBeUndefined()
+  })
+
+  it('keeps a short label and drops anything that is not text', () => {
+    expect(withTracks([x({ label: '  Position X ' })]).timeline.tracks[0].label).toBe('Position X')
+    expect(withTracks([x({ label: 'y'.repeat(99) })]).timeline.tracks[0].label).toHaveLength(40)
+    expect(withTracks([x({ label: 7 })]).timeline.tracks[0]).not.toHaveProperty('label')
+    expect(withTracks([x({ label: '   ' })]).timeline.tracks[0]).not.toHaveProperty('label')
+  })
+
+  it('discards a nonsensical range but keeps the keys', () => {
+    const t = withTracks([x({ range: { min: 5, max: 1, step: 0 } })]).timeline.tracks[0]
+    expect(t.range).toBeUndefined()
+    expect(t.keys).toHaveLength(2)
+  })
+
+  it('allows one track per property and repairs duplicate or missing track ids', () => {
+    const tracks = withTracks([x({ id: 'same' }), x({ id: 'same', target: { owner: 'layer', id: 'red', field: 'x' } }), x({ id: undefined, target: { owner: 'layer', id: 'red', field: 'y' } }), x({ id: 'twin' })]).timeline.tracks
+    expect(tracks).toHaveLength(3)
+    expect(new Set(tracks.map((t) => t.id)).size).toBe(3)
+  })
+
+  it('clamps duration and frame rate, and caps the number of tracks', () => {
+    expect(withTracks([], { duration: 0.2, fps: 0 }).timeline).toMatchObject({ duration: 1, fps: 1 })
+    expect(withTracks([], { duration: 99999, fps: 1000 }).timeline).toMatchObject({ duration: 120, fps: 120 })
+    expect(withTracks([], { duration: 'long', fps: null }).timeline).toMatchObject({ duration: 10, fps: 30 })
+    const many = Array.from({ length: MAX_TRACKS + 50 }, (_, i) => x({ id: `t${i}`, target: { owner: 'layer', id: 'blue', field: i % 2 ? 'x' : 'y' } }))
+    expect(withTracks(many).timeline.tracks.length).toBeLessThanOrEqual(2)
+  })
+})
+
+describe('normalizeSnapPrefs', () => {
+  it('starts with snapping on, ten times a second', () => {
+    expect(normalizeSnapPrefs(undefined)).toEqual({ enabled: true, perSecond: 10 })
+    expect(normalizeSnapPrefs('nope')).toEqual({ enabled: true, perSecond: 10 })
+  })
+
+  it('keeps valid saved choices and drops anything else', () => {
+    expect(normalizeSnapPrefs({ enabled: false, perSecond: 4 })).toEqual({ enabled: false, perSecond: 4 })
+    expect(normalizeSnapPrefs({ enabled: 'no', perSecond: 7 })).toEqual({ enabled: true, perSecond: 10 })
+    expect(normalizeSnapPrefs({ perSecond: 1000 }).perSecond).toBe(10)
   })
 })

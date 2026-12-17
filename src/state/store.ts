@@ -1,7 +1,31 @@
 import { create } from 'zustand'
+import { isAnimatableField, isHexValue } from './animatable'
+import { clampTime, dropOrphanTracks, evaluateTrack, findTrack, keyNear, moveKey, removeKey, roundTime, roundToStep, setKeyEase, setKeyValue, tracksOf, writeKey } from './animation'
 import { createDefaultSettings, makeEffect, makeLayer, uid } from './defaults'
-import { DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings } from './normalize'
-import type { ColorLayer, Effect, EffectParams, EffectType, ExportPrefs, PreviewQuality, Settings } from './types'
+import { DEFAULT_EXPORT_PREFS, normalizeExportPrefs, normalizeSettings, normalizeSnapPrefs } from './normalize'
+import { usePlayback } from './playback'
+import {
+  DEFAULT_EASING,
+  DEFAULT_SNAP,
+  MAX_DURATION,
+  MAX_FPS,
+  MAX_LABEL_LENGTH,
+  MAX_TRACKS,
+  MIN_DURATION,
+  MIN_FPS,
+  type ColorLayer,
+  type Easing,
+  type Effect,
+  type EffectParams,
+  type EffectType,
+  type ExportPrefs,
+  type PreviewQuality,
+  type Settings,
+  type SnapPrefs,
+  type Track,
+  type TrackRange,
+  type TrackTarget,
+} from './types'
 
 const DOC_KEY = 'gradienttool:doc:v1'
 const PREFS_KEY = 'gradienttool:prefs:v1'
@@ -17,6 +41,8 @@ export interface Prefs {
   /** Identifies the device/backend the cached benchmark result belongs to. */
   benchmarkKey: string | null
   exportPrefs: ExportPrefs
+  /** Timeline snapping: a preference, kept across reloads, not part of the document. */
+  snap: SnapPrefs
 }
 
 const defaultPrefs = (): Prefs => ({
@@ -24,6 +50,7 @@ const defaultPrefs = (): Prefs => ({
   resolvedQuality: 'medium',
   benchmarkKey: null,
   exportPrefs: { ...DEFAULT_EXPORT_PREFS },
+  snap: { ...DEFAULT_SNAP },
 })
 
 const readJSON = (key: string): unknown => {
@@ -44,6 +71,7 @@ const loadPrefs = (): Prefs => {
     resolvedQuality: raw.resolvedQuality ?? base.resolvedQuality,
     benchmarkKey: raw.benchmarkKey ?? null,
     exportPrefs: normalizeExportPrefs(raw.exportPrefs),
+    snap: normalizeSnapPrefs(raw.snap),
   }
 }
 
@@ -65,8 +93,11 @@ const loadDocument = (): Settings => {
 }
 
 export const encodeShare = (s: Settings) => {
-  const json = JSON.stringify(s)
-  return btoa(String.fromCharCode(...new TextEncoder().encode(json)))
+  const bytes = new TextEncoder().encode(JSON.stringify(s))
+  // Spreading a big array into fromCharCode overflows the call stack, and a long timeline can be big.
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '')
@@ -115,6 +146,15 @@ interface State {
   removeEffect: (id: string) => void
   duplicateEffect: (id: string) => void
   setEffectsHidden: (hidden: boolean) => void
+  armProperty: (target: TrackTarget, options?: { range?: TrackRange; label?: string }) => void
+  disarmProperty: (trackId: string) => void
+  addKeyAt: (trackId: string, t: number) => void
+  moveKey: (trackId: string, fromT: number, toT: number) => void
+  deleteKey: (trackId: string, t: number) => void
+  setKeyEase: (trackId: string, t: number, ease: Easing) => void
+  setKeyValue: (trackId: string, t: number, value: number | string) => void
+  setDuration: (seconds: number) => void
+  setFps: (fps: number) => void
   moveEffect: (id: string, toIndex: number) => void
   toggleEffectExpanded: (id: string) => void
   patchBackground: (partial: Partial<Settings['background']>) => void
@@ -131,6 +171,7 @@ interface State {
   setQuality: (q: QualitySetting) => void
   setResolvedQuality: (q: PreviewQuality) => void
   patchExport: (partial: Partial<ExportPrefs>) => void
+  setSnap: (partial: Partial<SnapPrefs>) => void
   setBenchmark: (b: BenchmarkState) => void
   setBackend: (b: 'webgpu' | 'webgl' | 'unknown') => void
   setBenchmarkKey: (key: string) => void
@@ -142,6 +183,51 @@ interface State {
 }
 
 const initial = loadDocument()
+
+type Owner = 'layer' | 'effect'
+
+const isNumberTrack = (track: Track) => typeof track.keys[0]?.value === 'number'
+
+/** The value a track can hold for an edit, or null when the edit doesn't fit it (wrong type, not a colour). */
+const trackValue = (track: Track, value: unknown): number | string | null => {
+  if (isNumberTrack(track)) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null
+    return track.range ? Math.min(track.range.max, Math.max(track.range.min, value)) : value
+  }
+  return isHexValue(value) ? value.toLowerCase() : null
+}
+
+/**
+ * Edits to a field that has a track don't change the field: they write a keyframe at the playhead.
+ * Returns null when the patch touches no animated field, so every editing path (sliders, typed
+ * numbers, the colour picker, dragging a colour handle) gets keyframing without knowing about it.
+ */
+function keyframeEdit(s: Settings, owner: Owner, id: string, partial: Record<string, unknown>) {
+  const animated = s.timeline.tracks.filter((t) => t.target.owner === owner && t.target.id === id && t.target.field in partial)
+  if (animated.length === 0) return null
+  const playhead = usePlayback.getState().playhead
+  const tolerance = 0.5 / s.timeline.fps
+  const rest = { ...partial }
+  let written: { trackId: string; t: number } | null = null
+  const tracks = s.timeline.tracks.map((track) => {
+    if (!animated.includes(track)) return track
+    delete rest[track.target.field]
+    const value = trackValue(track, partial[track.target.field])
+    if (value === null) return track
+    const keys = writeKey(track.keys, playhead, value, tolerance)
+    written ??= { trackId: track.id, t: keyNear(keys, playhead, tolerance)?.t ?? roundTime(playhead) }
+    return { ...track, keys }
+  })
+  return { tracks, rest, at: roundTime(playhead), written: written as { trackId: string; t: number } | null }
+}
+
+const withTimelineTracks = (s: Settings, tracks: Track[]): Settings => ({ ...s, timeline: { ...s.timeline, tracks } })
+
+/** A duplicate of a layer or effect is animated the same way, with tracks of its own. */
+const copyTracks = (s: Settings, owner: Owner, fromId: string, toId: string): Track[] =>
+  tracksOf(s.timeline, owner, fromId)
+    .slice(0, Math.max(0, MAX_TRACKS - s.timeline.tracks.length))
+    .map((t) => ({ ...t, id: uid(), target: { ...t.target, id: toId }, keys: t.keys.map((k) => ({ ...k })) }))
 
 export const useStore = create<State>((set, get) => {
   /** Applies a change, coalescing consecutive changes with the same key into one undo step. */
@@ -156,6 +242,16 @@ export const useStore = create<State>((set, get) => {
       lastKey: key,
       lastAt: now,
     })
+  }
+
+  /** Replaces one track (or removes it when `edit` returns null) as a single undo step. */
+  const editTrack = (trackId: string, edit: (track: Track) => Track | null, key: string) => {
+    const s = get().settings
+    const track = s.timeline.tracks.find((t) => t.id === trackId)
+    if (!track) return
+    const next = edit(track)
+    if (next === track) return
+    commit(withTimelineTracks(s, next ? s.timeline.tracks.map((t) => (t === track ? next : t)) : s.timeline.tracks.filter((t) => t !== track)), key)
   }
 
   return {
@@ -176,7 +272,8 @@ export const useStore = create<State>((set, get) => {
     lastAt: 0,
 
     patchRoot: (partial, key) => {
-      commit({ ...get().settings, ...partial }, key ?? `root:${Object.keys(partial).join(',')}`)
+      // Replacing layers or effects wholesale (Randomise) takes their animations with them.
+      commit(dropOrphanTracks({ ...get().settings, ...partial }), key ?? `root:${Object.keys(partial).join(',')}`)
       const { settings, selectedLayerId } = get()
       if (!settings.layers.some((l) => l.id === selectedLayerId)) set({ selectedLayerId: settings.layers[0]?.id ?? null })
     },
@@ -192,6 +289,14 @@ export const useStore = create<State>((set, get) => {
     },
     patchEffect: (id, partial) => {
       const s = get().settings
+      const edit = keyframeEdit(s, 'effect', id, partial)
+      if (edit) {
+        usePlayback.getState().setPlaying(false)
+        const effects = Object.keys(edit.rest).length ? s.effects.map((e) => (e.id === id ? ({ ...e, ...edit.rest } as Effect) : e)) : s.effects
+        commit(withTimelineTracks({ ...s, effects }, edit.tracks), `kf:fx:${id}:${Object.keys(partial).join(',')}:${edit.at}`)
+        usePlayback.getState().selectKey(edit.written)
+        return
+      }
       commit(
         { ...s, effects: s.effects.map((e) => (e.id === id ? ({ ...e, ...partial } as Effect) : e)) },
         `fx:${id}:${Object.keys(partial).join(',')}`,
@@ -199,7 +304,8 @@ export const useStore = create<State>((set, get) => {
     },
     removeEffect: (id) => {
       const s = get().settings
-      commit({ ...s, effects: s.effects.filter((e) => e.id !== id) }, `rmfx:${id}`)
+      const gone = tracksOf(s.timeline, 'effect', id)
+      commit(withTimelineTracks({ ...s, effects: s.effects.filter((e) => e.id !== id) }, s.timeline.tracks.filter((t) => !gone.includes(t))), `rmfx:${id}`)
     },
     duplicateEffect: (id) => {
       const s = get().settings
@@ -208,7 +314,7 @@ export const useStore = create<State>((set, get) => {
       const copy = { ...s.effects[idx], id: uid() } as Effect
       const effects = [...s.effects]
       effects.splice(idx + 1, 0, copy)
-      commit({ ...s, effects, effectsHidden: false }, `dupfx:${copy.id}`)
+      commit(withTimelineTracks({ ...s, effects, effectsHidden: false }, [...s.timeline.tracks, ...copyTracks(s, 'effect', s.effects[idx].id, copy.id)]), `dupfx:${copy.id}`)
       set((st) => ({ expandedEffects: { ...st.expandedEffects, [copy.id]: true } }))
     },
     setEffectsHidden: (hidden) => {
@@ -216,6 +322,74 @@ export const useStore = create<State>((set, get) => {
       if (s.effectsHidden === hidden) return
       // Each toggle is its own undo step, even when clicked quickly.
       commit({ ...s, effectsHidden: hidden }, `fxhidden:${uid()}`)
+    },
+    armProperty: (target, { range, label } = {}) => {
+      const s = get().settings
+      if (findTrack(s.timeline, target) || s.timeline.tracks.length >= MAX_TRACKS) return
+      const item = (target.owner === 'layer' ? s.layers : s.effects).find((i) => i.id === target.id) as Record<string, unknown> | undefined
+      const base = item?.[target.field]
+      if (!isAnimatableField(target.field, base)) return
+      const track: Track = {
+        id: uid(),
+        target,
+        ...(typeof base === 'number' && range ? { range } : {}),
+        ...(label ? { label: label.slice(0, MAX_LABEL_LENGTH) } : {}),
+        keys: [{ t: clampTime(usePlayback.getState().playhead), value: base as number | string, ease: DEFAULT_EASING }],
+      }
+      commit(withTimelineTracks(s, [...s.timeline.tracks, track]), `arm:${track.id}`)
+      usePlayback.getState().selectKey({ trackId: track.id, t: track.keys[0].t })
+      // A new row must not appear inside a collapsed group where nobody sees it.
+      usePlayback.getState().setGroupCollapsed(`${target.owner}:${target.id}`, false)
+    },
+    // Turning the clock off keeps the value the animation has at the playhead as the static value.
+    disarmProperty: (trackId) => {
+      const s = get().settings
+      const track = s.timeline.tracks.find((t) => t.id === trackId)
+      if (!track) return
+      const at = evaluateTrack(track, usePlayback.getState().playhead)
+      const { owner, id, field } = track.target
+      const baked = typeof at === 'number' ? roundToStep(at, track.range) : at
+      const bake = <T extends { id: string }>(items: T[]) => (baked === undefined ? items : items.map((i) => (i.id === id && typeof (i as Record<string, unknown>)[field] === typeof baked ? { ...i, [field]: baked } : i)))
+      const next = withTimelineTracks(s, s.timeline.tracks.filter((t) => t !== track))
+      commit(owner === 'layer' ? { ...next, layers: bake(s.layers) } : { ...next, effects: bake(s.effects) }, `disarm:${trackId}`)
+      if (usePlayback.getState().selectedKey?.trackId === trackId) usePlayback.getState().selectKey(null)
+    },
+    addKeyAt: (trackId, t) => {
+      editTrack(trackId, (track) => {
+        const at = clampTime(t)
+        const value = evaluateTrack(track, at)
+        return value === undefined || keyNear(track.keys, at, 0.0005) ? track : { ...track, keys: writeKey(track.keys, at, value, 0) }
+      }, `kfadd:${uid()}`)
+    },
+    moveKey: (trackId, fromT, toT) => editTrack(trackId, (track) => (clampTime(toT) === fromT ? track : { ...track, keys: moveKey(track.keys, fromT, toT) }), `kfmove:${uid()}`),
+    deleteKey: (trackId, t) => {
+      const track = get().settings.timeline.tracks.find((x) => x.id === trackId)
+      if (!track) return
+      // The last key is the animation itself: removing it turns the clock off.
+      if (track.keys.length <= 1) get().disarmProperty(trackId)
+      else editTrack(trackId, (tr) => ({ ...tr, keys: removeKey(tr.keys, t) }), `kfdel:${uid()}`)
+    },
+    setKeyEase: (trackId, t, ease) => editTrack(trackId, (track) => ({ ...track, keys: setKeyEase(track.keys, t, ease) }), `kfease:${trackId}:${t}`),
+    setKeyValue: (trackId, t, value) =>
+      editTrack(
+        trackId,
+        (track) => {
+          const v = trackValue(track, value)
+          return v === null ? track : { ...track, keys: setKeyValue(track.keys, t, v) }
+        },
+        `kfval:${trackId}:${t}`,
+      ),
+    setDuration: (seconds) => {
+      const s = get().settings
+      if (!Number.isFinite(seconds)) return
+      const duration = Math.min(MAX_DURATION, Math.max(MIN_DURATION, roundTime(seconds)))
+      if (duration !== s.timeline.duration) commit({ ...s, timeline: { ...s.timeline, duration } }, 'duration')
+    },
+    setFps: (fps) => {
+      const s = get().settings
+      if (!Number.isFinite(fps)) return
+      const next = Math.min(MAX_FPS, Math.max(MIN_FPS, Math.round(fps)))
+      if (next !== s.timeline.fps) commit({ ...s, timeline: { ...s.timeline, fps: next } }, 'fps')
     },
     moveEffect: (id, toIndex) => {
       const s = get().settings
@@ -248,6 +422,15 @@ export const useStore = create<State>((set, get) => {
     },
     patchLayer: (id, partial) => {
       const s = get().settings
+      const edit = keyframeEdit(s, 'layer', id, partial)
+      if (edit) {
+        // The playhead must not run away from under an edit.
+        usePlayback.getState().setPlaying(false)
+        const layers = Object.keys(edit.rest).length ? s.layers.map((l) => (l.id === id ? { ...l, ...edit.rest } : l)) : s.layers
+        commit(withTimelineTracks({ ...s, layers }, edit.tracks), `kf:layer:${id}:${Object.keys(partial).join(',')}:${edit.at}`)
+        usePlayback.getState().selectKey(edit.written)
+        return
+      }
       commit(
         { ...s, layers: s.layers.map((l) => (l.id === id ? { ...l, ...partial } : l)) },
         `layer:${id}:${Object.keys(partial).join(',')}`,
@@ -256,7 +439,8 @@ export const useStore = create<State>((set, get) => {
     removeLayer: (id) => {
       const s = get().settings
       const layers = s.layers.filter((l) => l.id !== id)
-      commit({ ...s, layers }, `rm:${id}`)
+      const gone = tracksOf(s.timeline, 'layer', id)
+      commit(withTimelineTracks({ ...s, layers }, s.timeline.tracks.filter((t) => !gone.includes(t))), `rm:${id}`)
       if (get().selectedLayerId === id) set({ selectedLayerId: layers[layers.length - 1]?.id ?? null })
     },
     duplicateLayer: (id) => {
@@ -266,7 +450,7 @@ export const useStore = create<State>((set, get) => {
       const copy = { ...s.layers[idx], id: uid(), x: Math.min(1, s.layers[idx].x + 0.05), y: Math.min(1, s.layers[idx].y + 0.05) }
       const layers = [...s.layers]
       layers.splice(idx + 1, 0, copy)
-      commit({ ...s, layers }, `dup:${copy.id}`)
+      commit(withTimelineTracks({ ...s, layers }, [...s.timeline.tracks, ...copyTracks(s, 'layer', s.layers[idx].id, copy.id)]), `dup:${copy.id}`)
       set({ selectedLayerId: copy.id })
     },
     moveLayer: (id, toIndex) => {
@@ -312,6 +496,7 @@ export const useStore = create<State>((set, get) => {
     setQuality: (quality) => set((st) => ({ prefs: { ...st.prefs, quality } })),
     setResolvedQuality: (resolvedQuality) => set((st) => ({ prefs: { ...st.prefs, resolvedQuality } })),
     patchExport: (partial) => set((st) => ({ prefs: { ...st.prefs, exportPrefs: { ...st.prefs.exportPrefs, ...partial } } })),
+    setSnap: (partial) => set((st) => ({ prefs: { ...st.prefs, snap: normalizeSnapPrefs({ ...st.prefs.snap, ...partial }) } })),
     setBenchmark: (benchmark) => set({ benchmark }),
     setBackend: (backend) => set({ backend }),
     setBenchmarkKey: (benchmarkKey) => set((st) => ({ prefs: { ...st.prefs, benchmarkKey } })),

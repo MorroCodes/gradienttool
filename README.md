@@ -34,6 +34,19 @@ Available: warp 2D (liquid / noise / waves / swirl), warp 3D (tilt, perspective,
 
 Warps at the very top of the stack move the gradient's own coordinates, so they stay perfectly sharp. A warp placed after another effect resamples the image produced so far (edges mirror), which is what lets it distort things like glass.
 
+**Animation** – the timeline sits under the canvas (hide it from the toolbar, drag its top edge to resize it).
+
+- *Clocks.* Every slider and every colour of a colour layer or an effect has a clock. Click it and that property becomes a row on the timeline, with one keyframe holding its current value. Click it again to take the row off: the value at the playhead becomes the property's plain value.
+- *Keyframes.* Move the playhead (click or drag the ruler; it snaps to a grid, see *Snapping* below), then change the slider, type a value, pick a colour or drag the colour's handle on the canvas, and a keyframe appears at the playhead. Only properties whose clock is on get keyframes; everything else edits as it always did, wherever the playhead is. Select a keyframe to set its time and value; drag it to move it, double-click a row to add one, `Delete` removes it. Colours blend in OKLab.
+- *Easing.* Each keyframe has an easing for the stretch from it to the next: linear, ease in, ease out, ease in-out, circ, bounce or elastic (bounce and elastic overshoot, but never past the slider's range). A property starts linear, and a keyframe you add takes the easing of the one before it, so once you pick bounce the next keyframes of that property are bounce too (other properties are unaffected).
+- *Snapping.* Scrubbing, moving keyframes and adding them by double-click land on a grid, 10 per second by default (1 to 20 per second in the Animation panel). The magnet button in the transport bar turns it off so keyframes can be placed exactly; hold `Shift` to bypass it for a single gesture. The arrow keys and step buttons always move by one frame. The choice is remembered.
+- *Groups.* Each colour or effect on the timeline is a heading that folds away with its arrow; the folded heading keeps grey copies of the keyframes inside it. Turning on a clock inside a folded group unfolds it.
+- *Playback.* `Space` plays and pauses, `←`/`→` step a frame (`Shift`: a second), `Home`/`End` jump to the ends. Playback follows the clock, so a slow GPU drops frames instead of slowing the animation. Loop is on by default.
+- *Length.* 10 s by default; the length and the frame rate are in the **Animation** panel in the right-hand sidebar, under Canvas. Shortening the timeline keeps keyframes past the new end (drawn dimmed, never reached).
+- *What moves.* Everything numeric or a colour. The effects that flow over time have an explicit parameter to keyframe instead of a speed: **Flow** (warp 2D), **Wave phase** (warp 3D) and **Shuffle** (glitch). Switches and menus (shape, blend, an effect's on/off…) can't be animated.
+- *Also.* Duplicating a colour or an effect copies its animation, deleting one deletes it, and *Randomise colours* (which replaces the colours) takes their animations with it; presets and *Reset* start with an empty timeline.
+- *Exports.* A still (PNG, JPEG, WebP, AVIF, SVG) is the frame under the playhead. Video export is not built yet.
+
 **Canvas** – the Canvas panel sits at the top right, above Export. Drag any edge or corner of the artboard to resize it (`Shift` keeps the aspect ratio, `Alt` resizes from the centre), type a size, or pick a preset: LinkedIn, Instagram (story, post formats, profile), Facebook, X, YouTube, Pinterest, phone wallpapers (iPhone and Android), desktop wallpapers and general ratios, each with an icon. Scroll to pan, `Ctrl`/pinch to zoom. Background colour and transparency, colour blending space and the noise seed are in the same panel.
 
 **Preview quality** – *Low / Medium / High / Extreme*, or *Auto*. On first visit Auto runs a short GPU benchmark of a demanding effect stack and picks the highest tier that holds its frame budget; the result is cached per device. While you drag something, the render scale drops temporarily if frames get slow. Export is always full resolution, whatever the preview quality.
@@ -58,8 +71,9 @@ src/
     engine.ts        builds one pass per enabled effect from the stack, renders to the canvas or an offscreen target
     nodes/           gradient (layers, blend modes), warp, distort (fluted/glitch/chromatic), glow, post (vignette, halftone, dither, grain, output)
   export/   raster encoding, SVG generation, export sizing
-  ui/       sidebars (colours, effect stack, canvas + export), artboard (resize, zoom/pan/pinch, colour handles, hideable for a clean view), toolbar
-  ui/mobile/ the phone layout: editing sheet under the canvas, tab bar, touch reordering, right-hand menu
+  ui/       sidebars (colours, effect stack, canvas + animation + export), artboard (resize, zoom/pan/pinch, colour handles, hideable for a clean view), toolbar
+  ui/timeline/ the desktop timeline: transport, ruler, tracks, keyframes and their inspector (the phone reuses its keyframe and scrub parts)
+  ui/mobile/ the phone layout: editing sheet under the canvas, tab bar, touch reordering, scrub strip, right-hand menu
 scripts/verify/   Playwright harness: UI end-to-end, phone layout, offline/PWA and WebGPU/WebGL2 render parity
 ```
 
@@ -67,17 +81,18 @@ Shaders are written in TSL, so the same graph runs on WebGPU and WebGL2; the two
 
 Everything that depends on resolution is expressed relative to the artboard height (blob sizes, warp scale, halftone/dither cells, glow radius, grain), so the preview and a 4× export look the same.
 
-### Ready for animation
+### Animation under the hood
 
-Stills are the only output today, but the engine is built for motion later: a single `time` uniform drives every time-dependent effect, rendering is a pure function (`engine.render({ target, width, height, time })`), noise is seeded rather than random, and the settings are plain serialisable data that keyframes can later target. A video export would loop over `time` using the same offscreen path as image export.
+Time enters in exactly one place, `resolveSettings(settings, t)`: the document's keyframed fields are replaced by their value at `t`, and the engine just renders the result. Shaders never see a clock, so the preview, a still export and any future video frame all come from the same function, and the keyframes are plain serialisable data in `Settings.timeline` (saved, shared and undoable like everything else). Animated values are only ever uniforms, so playing never recompiles a shader: the one numeric setting that would (Fluted glass *Frost*, which switches a blur on at any value above 0) is kept just above 0 while it is animated. Video export (WebCodecs) is the planned next step.
 
 ## On a phone
 
 Below 1024px wide (and on any landscape phone) the app switches to a touch layout built around the canvas:
 
 - The gradient is on top and **the editing sheet never covers it**: the sheet sits under the canvas and the canvas re-fits above it, always keeping at least 40% of the screen. Long panels scroll inside the sheet. Drag the handle (or tap it) to switch between half and tall; drag it down to close.
-- A tab bar at the bottom opens **Colors, Effects, Canvas** and **Export**, each with an icon and a small status line (`3 colours`, `4 on`, `1080×1350`, `PNG 2×`). Tap the open tab to collapse the sheet. Colors is open by default.
+- A tab bar at the bottom opens **Colors, Effects, Timeline, Canvas** and **Export**, each with an icon and a small status line (`3 colours`, `4 on`, `2 · 10 s`, `1080×1350`, `PNG 2×`). Tap the open tab to collapse the sheet. Colors is open by default.
 - Colors and effects are lists you reorder by dragging the grip. Tapping one slides its controls over the list, with a back arrow; "Add effect" shows a grid of every effect.
+- Animation: the clock sits at the end of each slider and colour row (a full-size touch target). Once something is animated, a **play and scrub strip** appears between the canvas and the sheet: play, the time, a bar to drag along (ticks mark the keyframes) and loop. It takes its height from the sheet, so the canvas still keeps its 40%. The Timeline tab lists the animated properties as lanes: drag along a lane to scrub, tap a diamond for its pane (easing chips, time with one-frame steps, value), drag a diamond to move it, or use **+** to add a keyframe at the playhead. Titles fold away (their grey keyframes stay beside them), and the magnet button in the tab's header turns snapping on and off. Length and frame rate are at the bottom of the Canvas tab.
 - Floating icons on the canvas: undo, redo, hide/show the interface (a clean view of just the gradient), and **⋯**, which opens a drawer from the right with presets, randomise, share/save/load/reset, preview quality and the performance test, and the install option.
 - Pinch to zoom, drag to pan, double-tap to fit; drag the corners of the canvas to resize it. In landscape the sheet docks to the side with a vertical tab rail.
 

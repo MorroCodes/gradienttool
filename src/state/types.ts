@@ -50,7 +50,8 @@ export interface Warp2D {
   type: Warp2DType
   amount: number
   scale: number
-  speed: number
+  /** Where the warp is in its cycle; animate it to make the warp flow. */
+  phase: number
   octaves: number
 }
 
@@ -63,7 +64,8 @@ export interface Warp3D {
   zoom: number
   displace: number
   scale: number
-  speed: number
+  /** Where the surface waves are in their cycle; animate it to make them flow. */
+  phase: number
   shade: number
   lightAngle: number
   lightHeight: number
@@ -105,7 +107,8 @@ export interface Glitch {
   shift: number
   rgb: number
   scanlines: number
-  speed: number
+  /** Whole steps reshuffle which slices glitch; animate it to make the glitch flicker. */
+  shuffle: number
 }
 
 export const CHROMATIC_MODES = ['radial', 'linear'] as const
@@ -210,6 +213,64 @@ export interface EffectParams {
 /** One entry of the effect stack. The same type may appear any number of times. */
 export type Effect<T extends EffectType = EffectType> = { [K in T]: { id: string; kind: K } & EffectParams[K] }[T]
 
+export const EASINGS = ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'circ', 'bounce', 'elastic'] as const
+export type Easing = (typeof EASINGS)[number]
+
+/** The property a track animates: one field of a colour layer or of an effect. */
+export interface TrackTarget {
+  owner: 'layer' | 'effect'
+  id: string
+  field: string
+}
+
+/** Slider range a numeric track was armed from; it keeps bounce and elastic overshoot inside what the slider allows. */
+export interface TrackRange {
+  min: number
+  max: number
+  step: number
+}
+
+export interface Keyframe {
+  /** Seconds, to the millisecond. May lie past `Timeline.duration` (such keys are kept, just not reached). */
+  t: number
+  /** A number, or a `#rrggbb` colour for colour fields. */
+  value: number | string
+  /** Shapes the segment that starts at this key; unused on the last key. */
+  ease: Easing
+}
+
+/** One animated property. While a track exists, the static value in the layer or effect is ignored. */
+export interface Track {
+  id: string
+  target: TrackTarget
+  range?: TrackRange
+  /** What the control was called when the clock was clicked ("Flow", "Position X"), so the timeline can name the row. */
+  label?: string
+  /** Sorted by `t`, one key per time. */
+  keys: Keyframe[]
+}
+
+export interface Timeline {
+  /** Seconds. */
+  duration: number
+  /** Frames per second: what the step buttons and arrow keys move by, and, later, the rate of an exported video. */
+  fps: number
+  tracks: Track[]
+}
+
+export const DEFAULT_DURATION = 10
+export const MIN_DURATION = 1
+export const MAX_DURATION = 120
+export const DEFAULT_FPS = 30
+export const MIN_FPS = 1
+export const MAX_FPS = 120
+/** What the first key of a track gets; later keys carry on with the easing of the key before them (see `easeForNewKey`). */
+export const DEFAULT_EASING: Easing = 'linear'
+/** Limits for untrusted documents (imports and share links). */
+export const MAX_TRACKS = 256
+export const MAX_KEYS_PER_TRACK = 512
+export const MAX_LABEL_LENGTH = 40
+
 export interface Settings {
   version: 2
   width: number
@@ -222,6 +283,8 @@ export interface Settings {
   effects: Effect[]
   /** Master switch: when on, no effect is applied (preview, export and SVG alike), but each keeps its own `enabled` flag. */
   effectsHidden: boolean
+  /** Keyframed properties. Read only through `resolveSettings`, which turns (settings, time) into plain values. */
+  timeline: Timeline
 }
 
 export const MIN_SIZE = 64
@@ -236,6 +299,17 @@ export const RASTER_FORMATS = ['png', 'jpeg', 'webp', 'avif'] as const
 export type RasterFormat = (typeof RASTER_FORMATS)[number]
 export const SVG_MODES = ['native', 'embedded'] as const
 export type SvgMode = (typeof SVG_MODES)[number]
+
+/** How many snap points per second the timeline offers. */
+export const SNAP_RATES = [1, 2, 4, 5, 10, 20] as const
+
+/** Whether scrubbing, dragging keyframes and adding them by double-click land on a grid. A preference, not part of the document. */
+export interface SnapPrefs {
+  enabled: boolean
+  perSecond: number
+}
+
+export const DEFAULT_SNAP: SnapPrefs = { enabled: true, perSecond: 10 }
 
 export interface ExportPrefs {
   format: RasterFormat

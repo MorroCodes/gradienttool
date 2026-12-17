@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { initialNav, navReducer, type MobileNavState, type NavAction } from './mobileNav'
+import { initialNav, keyId, navReducer, sameRoute, TABS, type MobileNavState, type NavAction } from './mobileNav'
 
 const run = (actions: NavAction[], from: MobileNavState = initialNav) => actions.reduce(navReducer, from)
 const ids = (...v: string[]) => new Set(v)
@@ -66,6 +66,35 @@ describe('navReducer', () => {
     it('cuts everything above the first missing pane', () => {
       const s = stack({ type: 'effect', id: 'gone' }, { type: 'addEffect' })
       expect(navReducer(s, { type: 'prune', layerIds: ids(), effectIds: ids() }).stack).toEqual([])
+    })
+  })
+
+  describe('keyframe panes', () => {
+    const route = { type: 'keyframe', trackId: 't1', t: 2 } as const
+    const stack = (...routes: MobileNavState['stack']) => ({ ...initialNav, stack: routes })
+
+    it('has a Timeline tab between Effects and Canvas', () => {
+      expect(TABS).toEqual(['colors', 'effects', 'timeline', 'canvas', 'export'])
+    })
+
+    it('tells keyframes apart by track and time, and does not stack the same one twice', () => {
+      expect(sameRoute(route, { ...route })).toBe(true)
+      expect(sameRoute(route, { ...route, t: 3 })).toBe(false)
+      expect(sameRoute(route, { ...route, trackId: 't2' })).toBe(false)
+      expect(sameRoute(route, { type: 'layer', id: 't1' })).toBe(false)
+      expect(run([{ type: 'openTab', tab: 'timeline' }, { type: 'push', route }, { type: 'push', route }]).stack).toHaveLength(1)
+    })
+
+    it('closes the pane of a keyframe that was deleted, moved or undone away', () => {
+      const s = stack(route)
+      expect(navReducer(s, { type: 'prune', layerIds: ids(), effectIds: ids(), keyIds: new Set([keyId('t1', 2)]) })).toBe(s)
+      expect(navReducer(s, { type: 'prune', layerIds: ids(), effectIds: ids(), keyIds: new Set([keyId('t1', 5)]) }).stack).toEqual([])
+      expect(navReducer(s, { type: 'prune', layerIds: ids(), effectIds: ids(), keyIds: new Set() }).stack).toEqual([])
+    })
+
+    it('leaves keyframe panes alone when the caller did not say which keyframes exist', () => {
+      const s = stack(route)
+      expect(navReducer(s, { type: 'prune', layerIds: ids(), effectIds: ids() })).toBe(s)
     })
   })
 

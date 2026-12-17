@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { AnimationPanel } from './AnimationPanel'
 import { CanvasPanel } from './CanvasPanel'
 import { ExportPanel } from './ExportPanel'
 
@@ -19,6 +20,12 @@ export function RightSidebar() {
           <PanelHeading className="border-b">Canvas</PanelHeading>
           <div className="p-4">
             <CanvasPanel />
+          </div>
+        </section>
+        <section aria-label="Animation" data-testid="animation-panel" className="border-t">
+          <PanelHeading className="border-b">Animation</PanelHeading>
+          <div className="p-4">
+            <AnimationPanel />
           </div>
         </section>
         <section aria-label="Export" data-testid="export-sidebar" className="border-t">

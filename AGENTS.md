@@ -29,18 +29,25 @@ Add `?backend=webgl` to the URL to force the WebGL2 backend.
 
 ```
 src/state/     types.ts (the data model), defaults.ts (presets, effect defaults), normalize.ts (validates untrusted input +
-               migrates old documents), store.ts (zustand: document, undo/redo, prefs, UI flags), effects.ts, randomize.ts
+               migrates old documents), store.ts (zustand: document, undo/redo, prefs, UI flags), effects.ts, randomize.ts,
+               animation.ts (resolveSettings, evaluateTrack, key helpers), easing.ts, oklab.ts, animatable.ts (what can be animated,
+               range floors), playback.ts (playhead + timeline UI state, its own store), transport.ts (seek/play/step)
 src/gl/        engine.ts (pass graph from the effect stack), nodes/* (TSL shader modules), color.ts, context.ts,
                tsl.ts (loosely-typed TSL facade), quality.ts + benchmark.ts (preview resolution), renderer.ts, Scene.tsx (R3F canvas)
 src/export/    encode.ts, avif.ts + avif.worker.ts + avifClient.ts (AVIF via WASM worker), raster.ts (offscreen render + readback),
                exportImage.ts (exportImage / exportSvg orchestration), svg.ts, size.ts
-src/ui/        Sidebar (Colors, Effects), RightSidebar (Canvas above Export), Workspace (artboard, zoom/pan/pinch, resize handles),
+src/ui/        Sidebar (Colors, Effects), RightSidebar (Canvas, Animation, Export), CentreColumn (canvas + timeline), Workspace (artboard, zoom/pan/pinch, resize handles),
                Toolbar, ColorHandles, EffectsPanel (drag-reorderable stack), bound.tsx (store-bound form fields), sizePresets.ts,
-               effectIcons.ts (one icon per effect kind), documentActions.tsx (save/load/share/preset/reset shared by both layouts)
+               effectIcons.ts (one icon per effect kind), documentActions.tsx (save/load/share/preset/reset shared by both layouts),
+               AnimateButton.tsx (the clock) + useAnimated.ts (live animated values), AnimationPanel.tsx (duration, fps)
+src/ui/timeline/ desktop timeline: TimelinePanel, TransportBar, TrackArea (ruler, playhead, foldable group rows, rows), KeyDiamond + useScrub +
+               GroupKeys + SnapToggle (shared with the phone), KeyframeInspector, EasingGlyph, NumberBox; pure + unit-tested: timelineLayout.ts, rows.ts; transportKeys.ts
 src/ui/mobile/ the phone layout (lazy chunk): MobileApp (shell), Sheet (editing sheet + pane stack), TabBar, ColorsSheet, EffectsSheet,
-               CanvasExportSheets, MenuDrawer (right drawer), FloatingControls, SortableList (touch reorder); pure + unit-tested:
-               sheetLayout.ts, mobileNav.ts (reducer + tiny zustand store), tabSummaries.ts, reorder.ts
-src/hooks/     useLayoutMode (desktop | bottom | side), useVisibleViewport (on-screen keyboard), useAppShortcuts, useAdaptiveInteraction
+               TimelineSheet (lanes + keyframe pane), ScrubStrip, CanvasExportSheets, MenuDrawer (right drawer), FloatingControls,
+               SortableList (touch reorder); pure + unit-tested: sheetLayout.ts, mobileNav.ts (reducer + tiny zustand store),
+               tabSummaries.ts, reorder.ts
+src/hooks/     useLayoutMode (desktop | bottom | side), useVisibleViewport (on-screen keyboard), useAppShortcuts, useAdaptiveInteraction,
+               usePlaybackLoop
 src/components/ui/   shadcn components (generated, a few hand-edited, see below)
 src/pwa.ts           service worker registration + update prompt, install-prompt capture, online status hook
 public/              favicon, icons/ (PWA icons), apple-touch-icon.png (generated, see scripts/icons/)
@@ -61,12 +68,15 @@ These were each learned the hard way. Breaking one usually fails *silently* (wro
 7. **`uv()` inside a `QuadMesh` pass has its origin top-left, v pointing down.** Shader-space positions (`posFromUv` in `gl/context.ts`) are aspect-corrected with **y up**, x in [-aspect/2, aspect/2], y in [-0.5, 0.5]. Layer positions in `Settings` are 0..1 fractions of the artboard with (0,0) top-left.
 8. **An effect's discriminant is `kind`, not `type`.** Warp 2D has its own `type` parameter (liquid/noise/waves/swirl); naming the discriminant `type` collapses the union to `never`. User-visible names live in `state/effects.ts`.
 9. **Settings are untrusted on the way in.** Everything from localStorage, JSON import and share links goes through `normalizeSettings` (merge onto defaults, drop unknown keys, validate enums, clamp sizes, repair ids, migrate the pre-stack format). Bump `Settings.version` and extend `normalize.ts` if you change the schema; don't rename the localStorage keys (`gradienttool:doc:v1` is a historical name, the schema version is inside the document).
-10. **Randomness is seeded.** No `Math.random` in shaders or render state; hashes take `ctx.seed` (+ a per-position salt so repeated glitch/dither/grain effects differ). Needed for reproducible export and later animation.
-11. **Time has a single source: `ctx.time`.** Stills render at `time = 0`. Animation later means looping `engine.render({ time })`; keep it that way.
+10. **Randomness is seeded.** No `Math.random` in shaders or render state; hashes take `ctx.seed` (+ a per-position salt so repeated glitch/dither/grain effects differ). Needed for reproducible export and for animation.
+11. **Time never reaches a shader.** There is no `ctx.time`: it enters in exactly one place, `resolveSettings(settings, t)` in `state/animation.ts`, which returns plain `Settings` with the keyframed fields set to their value at `t` (and the very same object when nothing is animated). Everything that renders or exports a frame goes through it: `EngineDriver` (the playhead), `renderPixels(…, time)` (every raster export and the harness) and the native SVG. A parameter that should move over time is a plain number the user keyframes (`phase`, `shuffle`), never `time * speed` in a shader. Playback state lives in its own store (`state/playback.ts`) so a 60 Hz playhead doesn't wake the document's subscribers.
 12. **Preview vs export use the same engine** (`GradientEngine`); export builds a throwaway instance (`renderPixels`). Don't fork the render path.
-13. **On phones the editing sheet must never cover the canvas.** Visual editing is the point of the tool, so the mobile sheet is an ordinary flex item *under* the workspace (never a fixed overlay) and its height is capped by `sheetHeights()` in `ui/mobile/sheetLayout.ts` so the canvas keeps at least 40% of the shared space. There is no full-height state; long content scrolls inside the sheet. In landscape the sheet docks to the side instead. Don't replace it with an overlaying drawer (Base UI's `Drawer` is one: it is used only for the transient right-hand menu, capped at 75% width). `scripts/verify/mobile.mjs` asserts the rule (`canvasClear`) in every sheet state at every size.
+13. **On phones the editing sheet must never cover the canvas.** Visual editing is the point of the tool, so the mobile sheet is an ordinary flex item *under* the workspace (never a fixed overlay) and its height is capped by `sheetHeights()` in `ui/mobile/sheetLayout.ts` so the canvas keeps at least 40% of the shared space (the play and scrub strip, when shown, is reserved out of it). There is no full-height state; long content scrolls inside the sheet. In landscape the sheet docks to the side instead. Don't replace it with an overlaying drawer (Base UI's `Drawer` is one: it is used only for the transient right-hand menu, capped at 75% width). `scripts/verify/mobile.mjs` asserts the rule (`canvasClear`) in every sheet state at every size.
 14. **Two layouts share one set of panels.** `App.tsx` picks `desktop` (>= 1024px wide), `bottom` (narrower: phones, portrait tablets, narrow windows) or `side` (landscape phones) via `hooks/useLayoutMode.ts`. The desktop and mobile shells both render the same `LayerEditor`, `EffectBody`, `CanvasPanel` and `ExportPanel`, so a new effect panel appears in both automatically. `EFFECT_ICONS` (`ui/effectIcons.ts`) is an exhaustive `Record`, so a new effect kind fails the type check until it has an icon.
 15. **Touch drag needs `touch-action: none` to win.** HTML5 drag-and-drop does not fire on phones, so mobile lists use pointer events (`SortableList`) on a grip with `touch-none`. The global `@media (pointer: coarse)` rule that sets `touch-action: manipulation` on buttons lives in `@layer base` **on purpose**: unlayered, it overrides the `touch-none` utility and the browser cancels every drag (`pointercancel`) the moment it moves.
+16. **Animated fields must be uniform-only.** Keyframes can target any number or `#rrggbb` of a layer or effect (`isAnimatableField`); enums, switches and ids can't. So animating never changes `topologyKey()` (`engine.test.ts` sweeps every numeric field of every effect and layer shape with extreme values). The one numeric compile-time branch, Fluted glass `frost > 0`, has a range floor in `state/animatable.ts` applied by `resolveSettings`; any new numeric setting that picks a shader branch needs a floor there too (or must not be a plain number).
+17. **Edits to an animated field become keyframes, in the store.** `patchLayer`/`patchEffect` check for a track on each patched field and write a keyframe at the playhead instead (pausing playback); the static value is untouched while a track exists. So sliders, typed values, the colour picker, handle drags and arrow keys all keyframe with no component code. Controls and handles must *display* animated values through `useAnimatedValue` / `useResolvedLayer` (`ui/useAnimated.ts`), not by reading the layer or effect directly. Deleting or duplicating a layer or effect deletes or copies its tracks (in the same commit). Clock off bakes the value at the playhead, rounded to the slider's step. A key that an edit inserts takes the easing of the key before it (`easeForNewKey`; the first key of a property is linear). Snapping (`prefs.snap`) is applied through `seek(t, 'grid' | 'frame' | 'free')` and `snapToGrid`; don't snap to frames anywhere a user places a time, only where they step.
+18. **The timeline never covers the canvas either.** On the desktop it is a flex item under the workspace, capped by `panelHeight()` (`ui/timeline/timelineLayout.ts`) so the canvas keeps at least 40% of the column; its inspector row keeps its height when empty so selecting never shifts the tracks. On phones the scrub strip is shared space: `sheetHeights(available, STRIP_HEIGHT)` makes the sheet give up the strip's height. Anything that can appear or disappear under the pointer mid-gesture (a double-click needs the row to stay put) must keep its height.
 
 
 ## Conventions and gotchas
@@ -95,7 +105,7 @@ These were each learned the hard way. Breaking one usually fails *silently* (wro
 
 ## Status and known gaps
 
-Done: installable, offline-capable PWA, a phone layout (bottom sheet + tab bar), colour layers (5 shapes, 13 blend modes, OKLab/sRGB/linear), ordered repeatable effect stack (warp 2D/3D, fluted glass, glitch, chromatic aberration, glow, vignette, halftone, dithering, grain), draggable artboard + size presets, preview-quality tiers with an automatic benchmark, PNG/JPEG/WebP/SVG export, undo/redo, presets, share links, autosave, migration of older saved documents.
+Done: installable, offline-capable PWA, a phone layout (bottom sheet + tab bar), animation (clock per property, keyframes with seven easings, timeline on desktop and phone, playback; stills export the frame under the playhead), colour layers (5 shapes, 13 blend modes, OKLab/sRGB/linear), ordered repeatable effect stack (warp 2D/3D, fluted glass, glitch, chromatic aberration, glow, vignette, halftone, dithering, grain), draggable artboard + size presets, preview-quality tiers with an automatic benchmark, PNG/JPEG/WebP/SVG export, undo/redo, presets, share links, autosave, migration of older saved documents.
 
 Things a future agent should know are **unverified or open**:
 
@@ -108,5 +118,8 @@ Things a future agent should know are **unverified or open**:
 - **The phone layout was verified only in touch-emulated headless Chromium** (`mobile.mjs`: taps, CDP touch drags and pinches, viewport-shrink keyboard emulation). Not tried on real iOS/Android: the feel of the sheet drag, haptics, the real on-screen keyboard (iOS ignores `interactive-widget`; `useVisibleViewport` compensates) and safe-area insets are untested there.
 - No CI yet; `scripts/verify` is run by hand.
 - **PWA**: verified in headless Chromium only (offline reload, exports, update prompt, phone layout offline). Not tried on Safari/iOS, on a real installed app, or on a real host. General Sans is only guaranteed offline after a second online visit (see above).
+- **Animation was verified headless only.** Frames are checked by readback in `parity.mjs` (WebGPU = WebGL2; a frame at `t` = the same values rendered as a still; an animated frame at 400px and at 1600px agrees as well as a still does). Real playback smoothness and frame pacing, on-screen WebGPU presentation and the feel of touch scrubbing and diamond dragging are unverified on real hardware.
+- **Looped noise warps jump at the loop point** unless the phase keys line up (warp noise isn't periodic). There is no loop-safe mode. Integer-looking sliders (`count`, `slices`, `levels`, `shuffle`) animate through fractions; `shuffle` floors in the shader, the others are used as they come.
+- The timeline shows keyframe edits live while you drag a slider, but dragging a *diamond* applies the new time on release.
 
-Ideas not started: animation (time scrubber, keyframes, video export via WebCodecs, all through `time`), per-effect mix/opacity, effect presets, image/text layers, tiled export, self-hosted General Sans.
+Ideas not started: video export (WebCodecs: a reusable frame renderer + Mediabunny, MP4/WebM; `resolveSettings` + `renderPixels(…, t)` already produce any frame), per-effect mix/opacity, effect presets, image/text layers, tiled export, self-hosted General Sans.

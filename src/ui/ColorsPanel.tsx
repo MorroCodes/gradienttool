@@ -6,26 +6,28 @@ import { useStore } from '@/state/store'
 import type { ColorLayer } from '@/state/types'
 import { ColorField, FieldGroup, SelectField, SliderField } from './bound'
 import { BLEND_OPTIONS, SHAPE_OPTIONS } from './options'
+import { useResolvedLayer } from './useAnimated'
 
 export function LayerEditor({ layer }: { layer: ColorLayer }) {
   const patchLayer = useStore((s) => s.patchLayer)
   const set = (partial: Partial<ColorLayer>) => patchLayer(layer.id, partial)
   const { shape } = layer
+  const anim = (field: keyof ColorLayer) => ({ owner: 'layer' as const, id: layer.id, field })
 
   return (
     <FieldGroup className="gap-3 pt-3" >
       <SelectField label="Shape" value={layer.shape} options={SHAPE_OPTIONS} onChange={(v) => set({ shape: v })} />
-      <ColorField label="Colour" value={layer.hex} onChange={(hex) => set({ hex })} />
+      <ColorField label="Colour" value={layer.hex} animation={anim('hex')} onChange={(hex) => set({ hex })} />
       <SelectField label="Blend" value={layer.blend} options={BLEND_OPTIONS} onChange={(v) => set({ blend: v })} />
-      <SliderField label="Position X" value={layer.x} min={-0.25} max={1.25} step={0.005} displayScale={100} unit="%" onChange={(x) => set({ x })} />
-      <SliderField label="Position Y" value={layer.y} min={-0.25} max={1.25} step={0.005} displayScale={100} unit="%" onChange={(y) => set({ y })} />
+      <SliderField label="Position X" value={layer.x} min={-0.25} max={1.25} step={0.005} displayScale={100} unit="%" animation={anim('x')} onChange={(x) => set({ x })} />
+      <SliderField label="Position Y" value={layer.y} min={-0.25} max={1.25} step={0.005} displayScale={100} unit="%" animation={anim('y')} onChange={(y) => set({ y })} />
       {shape !== 'conic' && (
-        <SliderField label={shape === 'linear' || shape === 'reflected' ? 'Length' : 'Size'} value={layer.size} min={0.02} max={1.5} step={0.005} displayScale={100} unit="%" onChange={(size) => set({ size })} />
+        <SliderField label={shape === 'linear' || shape === 'reflected' ? 'Length' : 'Size'} value={layer.size} min={0.02} max={1.5} step={0.005} displayScale={100} unit="%" animation={anim('size')} onChange={(size) => set({ size })} />
       )}
-      <SliderField label="Feather" value={layer.feather} min={0} max={1} step={0.005} displayScale={100} unit="%" onChange={(feather) => set({ feather })} />
-      <SliderField label="Opacity" value={layer.opacity} min={0} max={1} step={0.005} displayScale={100} unit="%" onChange={(opacity) => set({ opacity })} />
+      <SliderField label="Feather" value={layer.feather} min={0} max={1} step={0.005} displayScale={100} unit="%" animation={anim('feather')} onChange={(feather) => set({ feather })} />
+      <SliderField label="Opacity" value={layer.opacity} min={0} max={1} step={0.005} displayScale={100} unit="%" animation={anim('opacity')} onChange={(opacity) => set({ opacity })} />
       {(shape === 'radial' || shape === 'diamond') && (
-        <SliderField label="Stretch" value={layer.aspect} min={0.2} max={5} step={0.05} unit="×" onChange={(aspect) => set({ aspect })} />
+        <SliderField label="Stretch" value={layer.aspect} min={0.2} max={5} step={0.05} unit="×" animation={anim('aspect')} onChange={(aspect) => set({ aspect })} />
       )}
       <SliderField
         label={shape === 'radial' || shape === 'diamond' ? 'Rotation' : 'Direction'}
@@ -34,9 +36,10 @@ export function LayerEditor({ layer }: { layer: ColorLayer }) {
         max={180}
         step={1}
         unit="°"
+        animation={anim('angle')}
         onChange={(angle) => set({ angle })}
       />
-      {shape === 'conic' && <SliderField label="Sweep" value={layer.sweep} min={10} max={360} step={1} unit="°" onChange={(sweep) => set({ sweep })} />}
+      {shape === 'conic' && <SliderField label="Sweep" value={layer.sweep} min={10} max={360} step={1} unit="°" animation={anim('sweep')} onChange={(sweep) => set({ sweep })} />}
     </FieldGroup>
   )
 }
@@ -51,6 +54,7 @@ function LayerRow({ layer, displayIndex, count }: { layer: ColorLayer; displayIn
   const [over, setOver] = useState(false)
   const layerCount = useStore((s) => s.settings.layers.length)
   const label = SHAPE_OPTIONS.find((o) => o.value === layer.shape)?.label
+  const live = useResolvedLayer(layer)
 
   // The list is shown top layer first, so display order is the reverse of the stored order.
   const storedIndex = count - 1 - displayIndex
@@ -90,8 +94,8 @@ function LayerRow({ layer, displayIndex, count }: { layer: ColorLayer; displayIn
           className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => select(selected ? null : layer.id)}
         >
-          <span className="size-5 shrink-0 rounded-full border border-white/25" style={{ backgroundColor: layer.hex, opacity: layer.visible ? 1 : 0.35 }} />
-          <span className={cn('truncate font-mono text-xs uppercase', !layer.visible && 'text-muted-foreground line-through')}>{layer.hex}</span>
+          <span className="size-5 shrink-0 rounded-full border border-white/25" style={{ backgroundColor: live.hex, opacity: layer.visible ? 1 : 0.35 }} />
+          <span className={cn('truncate font-mono text-xs uppercase', !layer.visible && 'text-muted-foreground line-through')}>{live.hex}</span>
           <span className="truncate font-mono text-[11px] text-muted-foreground">{label}</span>
         </button>
         <Button variant="ghost" size="icon-xs" aria-label={layer.visible ? 'Hide colour' : 'Show colour'} onClick={() => patchLayer(layer.id, { visible: !layer.visible })}>

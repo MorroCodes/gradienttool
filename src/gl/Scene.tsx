@@ -1,6 +1,8 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Vector2, WebGPURenderer } from 'three/webgpu'
+import { resolveSettings } from '@/state/animation'
+import { usePlayback } from '@/state/playback'
 import { useStore } from '@/state/store'
 import { runBenchmark, readDeviceHints } from './benchmark'
 import { GradientEngine, configureRenderer } from './engine'
@@ -38,7 +40,7 @@ function EngineDriver() {
     engine.current = e
     registerRenderer(gl)
     if (import.meta.env.DEV) {
-      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, renderPixels, defaults: createDefaultSettings, buildSvg, makeEffect, presets: PRESETS }
+      ;(window as unknown as { __gt: unknown }).__gt = { gl, engine: e, store: useStore, playback: usePlayback, resolveSettings, renderPixels, defaults: createDefaultSettings, buildSvg, makeEffect, presets: PRESETS }
     }
     useStore.getState().setBackend(readDeviceHints(gl).backend)
     invalidate()
@@ -53,6 +55,14 @@ function EngineDriver() {
     () =>
       useStore.subscribe((s, prev) => {
         if (s.settings !== prev.settings || s.benchmark !== prev.benchmark) invalidate()
+      }),
+    [invalidate],
+  )
+
+  useEffect(
+    () =>
+      usePlayback.subscribe((s, prev) => {
+        if (s.playhead !== prev.playhead) invalidate()
       }),
     [invalidate],
   )
@@ -92,9 +102,9 @@ function EngineDriver() {
     const state = useStore.getState()
     // Frames would skew the benchmark, so hold the preview still while it runs.
     if (state.benchmark === 'running' && firstFrame.current) return
-    e.setSettings(state.settings)
+    e.setSettings(resolveSettings(state.settings, usePlayback.getState().playhead))
     gl.getDrawingBufferSize(size)
-    e.render({ target: null, width: size.x, height: size.y, time: 0, premultiplied: true })
+    e.render({ target: null, width: size.x, height: size.y, premultiplied: true })
     firstFrame.current = true
   }, 1)
 
