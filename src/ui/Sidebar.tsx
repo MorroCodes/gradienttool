@@ -5,6 +5,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { ColorsPanel } from './ColorsPanel'
 import { EffectsPanel } from './EffectsPanel'
 import { Section } from './Section'
+import { SECTION_ICONS } from './sectionIcons'
 
 export function Sidebar() {
   const [open, setOpen] = useState<string[]>(['colors'])
@@ -23,7 +24,7 @@ export function Sidebar() {
 
       <ScrollArea className="min-h-0 flex-1">
         <Accordion multiple value={open} onValueChange={setOpen}>
-          <Section id="colors" title="Colors">
+          <Section id="colors" title="Colors" icon={SECTION_ICONS.colors}>
             <ColorsPanel />
           </Section>
           <EffectsPanel />

@@ -1,15 +1,16 @@
-import { ClockIcon, FrameIcon, PaletteIcon, SparklesIcon, DownloadIcon, type LucideIcon } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/state/store'
+import { SECTION_ICONS } from '../sectionIcons'
 import { useMobileNav, TABS, type Tab } from './mobileNav'
 import { tabSummaries } from './tabSummaries'
 
 const TAB_META: Record<Tab, { label: string; icon: LucideIcon }> = {
-  colors: { label: 'Colors', icon: PaletteIcon },
-  effects: { label: 'Effects', icon: SparklesIcon },
-  timeline: { label: 'Timeline', icon: ClockIcon },
-  canvas: { label: 'Canvas', icon: FrameIcon },
-  export: { label: 'Export', icon: DownloadIcon },
+  colors: { label: 'Colors', icon: SECTION_ICONS.colors },
+  effects: { label: 'Effects', icon: SECTION_ICONS.effects },
+  timeline: { label: 'Timeline', icon: SECTION_ICONS.timeline },
+  canvas: { label: 'Canvas', icon: SECTION_ICONS.canvas },
+  export: { label: 'Export', icon: SECTION_ICONS.export },
 }
 
 /** Always-visible navigation: one button per editing area, with a small mono summary of its state. */

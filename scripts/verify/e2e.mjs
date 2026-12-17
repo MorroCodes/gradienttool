@@ -20,6 +20,10 @@ await page.waitForTimeout(1500)
 
 const settings = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__gt.store.getState().settings)))
 const kinds = async () => (await settings()).effects.map((e) => e.kind)
+const addEffect = async (label) => {
+  await page.getByTestId('add-effect').click()
+  await page.getByTestId('add-effect-dialog').getByRole('button', { name: new RegExp(`^${label}`) }).click()
+}
 const fluted = async () => (await settings()).effects.find((e) => e.kind === 'fluted')
 const toggleColors = async () => {
   await page.getByRole('button', { name: 'Colors', exact: true }).click()
@@ -40,10 +44,44 @@ const exportBox = await page.getByTestId('export-sidebar').boundingBox()
 check('export panel is on the right', exportBox.x > 1000)
 check('canvas settings sit above export on the right', canvasBox.x > 1000 && canvasBox.y < exportBox.y)
 
+// --- section titles carry the same icons as the phone's tab bar, to the left of the text
+const titleIcon = (heading) => page.locator(heading).first().evaluate((el) => (el.querySelector('svg')?.getAttribute('class') ?? '').match(/lucide-[a-z-]+/)?.[0] + (el.querySelector('svg')?.compareDocumentPosition(el.lastChild) & Node.DOCUMENT_POSITION_FOLLOWING ? ' before-text' : ''))
+for (const [heading, icon] of [
+  ['[data-testid="section-colors"] [data-slot="accordion-trigger"] > span', 'palette'],
+  ['[data-testid="effects-panel"] h2', 'sparkles'],
+  ['[data-testid="canvas-panel"] h2', 'frame'],
+  ['[data-testid="animation-panel"] h2', 'clock'],
+  ['[data-testid="export-sidebar"] h2', 'download'],
+]) check(`the ${icon} icon sits left of its section title`, (await titleIcon(heading)) === `lucide-${icon} before-text`, heading)
+
+// --- pointer cursors: clickable things show a pointer, drag affordances keep their own cursor
+const cursorOf = (locator) => locator.first().evaluate((el) => getComputedStyle(el).cursor)
+check('buttons show a pointer', (await cursorOf(page.getByTestId('add-effect'))) === 'pointer')
+check('select triggers show a pointer', (await cursorOf(page.locator('[data-slot="select-trigger"]'))) === 'pointer')
+check('checkboxes show a pointer', (await cursorOf(page.getByRole('checkbox', { name: 'Enable Warp 2D' }))) === 'pointer')
+check('toggle-group items show a pointer', (await cursorOf(page.locator('[data-slot="toggle-group-item"]'))) === 'pointer')
+check('sliders: pointer on the track, grab on the thumb', (await cursorOf(page.locator('[data-slot="slider-track"]'))) === 'pointer' && (await cursorOf(page.locator('[data-slot="slider-thumb"]'))) === 'grab')
+check('drag grips keep their grab cursor', (await cursorOf(page.getByTestId('effect-grip'))) === 'grab')
+check('a disabled button does not show a pointer', (await cursorOf(page.locator('button:disabled'))) !== 'pointer')
+await page.locator('[data-slot="select-trigger"]').first().click()
+await page.getByRole('option').first().waitFor()
+check('select options show a pointer', (await cursorOf(page.getByRole('option'))) === 'pointer')
+await page.keyboard.press('Escape')
+await page.getByRole('option').first().waitFor({ state: 'hidden' })
+
 // --- effect stack: add, edit, undo
 check('default effect stack', JSON.stringify(await kinds()) === JSON.stringify(['warp2d', 'glow', 'grain']))
 await page.getByTestId('add-effect').click()
-await page.getByRole('menuitem', { name: 'Fluted glass' }).click()
+const addDialog = page.getByRole('dialog', { name: 'Add effect' })
+await addDialog.waitFor()
+check('add effect opens a modal, not a menu', (await addDialog.isVisible()) && (await page.getByRole('menu').count()) === 0)
+const kindTiles = addDialog.getByTestId('add-effect-kinds').locator('button')
+check('the modal lists every effect kind, each with an icon and a short description', (await kindTiles.count()) === 11 && (await addDialog.getByTestId('add-effect-kinds').locator('button svg').count()) === 11 && (await kindTiles.evaluateAll((els) => els.every((el) => el.textContent.length > 20))))
+await page.keyboard.press('Escape')
+await addDialog.waitFor({ state: 'hidden' })
+check('Escape closes the modal and adds nothing', (await kinds()).length === 3)
+await addEffect('Fluted glass')
+await page.getByRole('dialog').waitFor({ state: 'hidden' })
 await page.waitForTimeout(300)
 let s = await settings()
 check('add effect appends it, enabled', s.effects.at(-1).kind === 'fluted' && s.effects.at(-1).enabled === true)
@@ -70,8 +108,7 @@ check('ctrl+z shortcut', (await fluted()).count !== 50)
 await page.getByRole('button', { name: 'Duplicate Fluted glass' }).click()
 check('duplicate effect', JSON.stringify(await kinds()) === JSON.stringify(['warp2d', 'glow', 'grain', 'fluted', 'fluted']))
 check('repeated effects are numbered', (await page.getByRole('button', { name: 'Delete Fluted glass 2' }).count()) === 1)
-await page.getByTestId('add-effect').click()
-await page.getByRole('menuitem', { name: 'Glow' }).click()
+await addEffect('Glow')
 check('the same effect can be added again', (await kinds()).filter((k) => k === 'glow').length === 2)
 
 // Collapse Colors so the first effect cards are on screen: a drag across a scrolling container is flaky
@@ -93,8 +130,7 @@ await page.keyboard.press('Control+z')
 check('undo brings a deleted effect back', (await kinds()).includes('grain'))
 
 // --- lens distortion
-await page.getByTestId('add-effect').click()
-await page.getByRole('menuitem', { name: 'Lens distortion' }).click()
+await addEffect('Lens distortion')
 await page.waitForTimeout(300)
 check('lens distortion can be added', (await kinds()).at(-1) === 'lens' && (await settings()).effects.at(-1).amount === 0.5)
 const lensAmount = page.getByRole('slider', { name: 'Distortion' })
@@ -136,8 +172,7 @@ check('redo hides them again', (await settings()).effectsHidden === true)
 await page.getByTestId('effects-hidden-notice').getByRole('button', { name: 'Show' }).click()
 check('the notice has a Show button', (await settings()).effectsHidden === false && (await page.getByTestId('effects-hidden-notice').count()) === 0)
 await toggle.click()
-await page.getByTestId('add-effect').click()
-await page.getByRole('menuitem', { name: 'Vignette' }).click()
+await addEffect('Vignette')
 await page.waitForTimeout(250)
 check('adding an effect while hidden shows the stack again', (await settings()).effectsHidden === false && (await kinds()).at(-1) === 'vignette')
 await page.getByRole('button', { name: 'Delete Vignette' }).click()
@@ -188,6 +223,24 @@ check('the clock puts the property on the timeline: one key at the playhead, hol
 check('its row shows up, the hint is gone and play is possible', (await page.getByTestId('track-row').count()) === 1 && (await page.getByTestId('timeline-hint').count()) === 0 && (await page.getByTestId('play-toggle').isEnabled()))
 check('the clock reports it is on, with a dot for the key at the playhead', (await page.getByRole('button', { name: 'Animate Position X' }).getAttribute('aria-pressed')) === 'true' && (await page.getByTestId('animate-key-here').count()) === 1)
 check('the new key is selected and its inspector is shown', (await page.getByTestId('key-inspector').isVisible()) && (await page.getByLabel('Keyframe value').inputValue()) === '0.86')
+
+// scrollbars: the timeline and the right sidebar use the same component as the left sidebar, and its bars follow the content
+const thumbStyle = (testId) => page.getByTestId(testId).locator('[data-slot="scroll-area-thumb"]').first().evaluate((el) => { const cs = getComputedStyle(el); return `${cs.backgroundColor}|${cs.borderRadius}|${Math.min(el.offsetWidth, el.offsetHeight)}` })
+const sidebarThumb = await thumbStyle('sidebar')
+check('the right sidebar scrolls with the same scrollbar as the left one', (await thumbStyle('right-sidebar')) === sidebarThumb && (await page.getByTestId('right-sidebar').evaluate((el) => { const v = el.querySelector('[data-slot="scroll-area-viewport"]'); return !!v && v.offsetWidth === v.clientWidth })), sidebarThumb)
+check('the timeline has no scrollbar while it fits', (await page.getByTestId('timeline').locator('[data-slot="scroll-area-scrollbar"]').count()) === 0)
+await page.evaluate(() => window.__gt.playback.setState({ timelineZoom: 8 }))
+await page.getByTestId('timeline').locator('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]').waitFor({ timeout: 3000 }).catch(() => {})
+const tlBar = page.getByTestId('timeline').locator('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]')
+check('zooming in grows the content and the timeline gets a horizontal scrollbar', (await tlBar.count()) === 1)
+const alpha = (css) => Number(css.match(/\/\s*([\d.]+)\)/)?.[1] ?? 1)
+const barLook = await tlBar.evaluate((el) => ({ track: getComputedStyle(el).backgroundColor, thumb: getComputedStyle(el.querySelector('[data-slot="scroll-area-thumb"]')).backgroundColor, h: el.getBoundingClientRect().height }))
+check('the timeline bar is more visible than the sidebars: a track, a brighter thumb, a bit thicker', alpha(barLook.track) > 0 && alpha(barLook.thumb) >= 0.4 && alpha(barLook.thumb) > alpha(sidebarThumb.split('|')[0]) && barLook.h >= 12, JSON.stringify(barLook))
+check('the timeline content (playhead, ruler, keys) stays under the bar: the scroller is its own stacking context', (await page.getByTestId('timeline-scroller').evaluate((el) => getComputedStyle(el).isolation)) === 'isolate')
+
+await page.evaluate(() => window.__gt.playback.setState({ timelineZoom: 1 }))
+await page.waitForTimeout(300)
+check('zooming back out removes it', (await page.getByTestId('timeline').locator('[data-slot="scroll-area-scrollbar"]').count()) === 0)
 
 // scrub, edit: a keyframe
 const rulerBox = await page.getByTestId('ruler').boundingBox()
@@ -520,6 +573,22 @@ for (const [width, parts] of [[1280, ['toolbar', 'timeline', 'transport', 'key-i
   }), parts)
   check(`at ${width}px nothing in ${parts.join(', ')} spills out of its column`, overflow.every(([, o]) => o !== null && o <= 0), JSON.stringify(overflow))
   await narrow.context.close()
+}
+
+// --- the add-effect modal on a short window: the list scrolls inside it with the shared scrollbar, the dialog itself never overflows
+{
+  const short = await openApp(browser, backend, { viewport: { width: 1100, height: 520 } })
+  await short.page.getByTestId('add-effect').click()
+  const dialog = short.page.getByTestId('add-effect-dialog')
+  await dialog.waitFor()
+  await short.page.waitForTimeout(300)
+  const m = await dialog.evaluate((el) => {
+    const v = el.querySelector('[data-slot="scroll-area-viewport"]')
+    const r = el.getBoundingClientRect()
+    return { popupScrolls: el.scrollHeight > el.clientHeight, listScrolls: v.scrollHeight > v.clientHeight, bars: el.querySelectorAll('[data-slot="scroll-area-scrollbar"]').length, fits: r.top >= 0 && r.bottom <= innerHeight }
+  })
+  check('on a short window the modal fits and its list scrolls with the shared scrollbar', !m.popupScrolls && m.listScrolls && m.bars === 1 && m.fits, JSON.stringify(m))
+  await short.context.close()
 }
 
 // --- right panel can be hidden

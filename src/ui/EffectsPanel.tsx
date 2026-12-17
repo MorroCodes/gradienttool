@@ -1,12 +1,12 @@
-import { ChevronDownIcon, ChevronRightIcon, CopyIcon, GripVerticalIcon, PlusIcon, Trash2Icon } from 'lucide-react'
+import { ChevronDownIcon, ChevronRightIcon, CopyIcon, GripVerticalIcon, Trash2Icon } from 'lucide-react'
 import { useRef, useState, type ReactElement } from 'react'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { dropIndex, EFFECT_LABELS, effectNames } from '@/state/effects'
+import { dropIndex, effectNames } from '@/state/effects'
 import { useStore } from '@/state/store'
-import { EFFECT_TYPES, type Effect } from '@/state/types'
+import type { Effect } from '@/state/types'
+import { AddEffectDialog } from './AddEffectDialog'
 import {
   ChromaticPanel,
   DitherPanel,
@@ -21,6 +21,7 @@ import {
   Warp3DPanel,
 } from './EffectPanels'
 import { EffectsHiddenNotice, EffectsVisibilityToggle } from './EffectsVisibility'
+import { SECTION_ICONS } from './sectionIcons'
 
 const DRAG_TYPE = 'application/x-gradient-effect'
 
@@ -148,30 +149,23 @@ function EffectCard({ effect, index, name, count }: { effect: Effect; index: num
   )
 }
 
+const EffectsIcon = SECTION_ICONS.effects
+
 export function EffectsPanel() {
   const effects = useStore((s) => s.settings.effects)
   const hidden = useStore((s) => s.settings.effectsHidden)
-  const addEffect = useStore((s) => s.addEffect)
   const names = effectNames(effects)
 
   return (
     <section className="border-b px-4 py-3" data-testid="effects-panel" aria-label="Effects">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-medium">Effects</h2>
+        <h2 className="flex items-center gap-2 text-sm font-medium">
+          <EffectsIcon className="size-4 shrink-0 text-muted-foreground" />
+          Effects
+        </h2>
         <div className="flex items-center gap-1.5">
           <EffectsVisibilityToggle />
-          <DropdownMenu>
-            <DropdownMenuTrigger className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))} data-testid="add-effect">
-              <PlusIcon /> Add effect
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {EFFECT_TYPES.map((type) => (
-                <DropdownMenuItem key={type} onClick={() => addEffect(type)}>
-                  {EFFECT_LABELS[type]}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <AddEffectDialog />
         </div>
       </div>
       {hidden ? (

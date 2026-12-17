@@ -23,6 +23,21 @@ export const EFFECT_LABELS: Record<EffectType, string> = {
   grain: 'Grain',
 }
 
+/** One short line per effect, shown in the desktop Add effect modal. Exhaustive like the labels. */
+export const EFFECT_DESCRIPTIONS: Record<EffectType, string> = {
+  warp2d: 'Liquid, noise, wave or swirl distortion',
+  warp3d: 'Tilt, perspective and a lit wavy surface',
+  lens: 'Barrel or pincushion bulge, globe look',
+  fluted: 'Ribbed glass that splits the image',
+  glitch: 'Shifted slices, RGB split and scanlines',
+  chromatic: 'Splits colour channels at the edges',
+  glow: 'A soft bloom around bright areas',
+  vignette: 'Darkens or tints the edges',
+  halftone: 'Mono, colour or CMYK print dots',
+  dither: 'Retro limited-colour pixel patterns',
+  grain: 'Film-like noise texture',
+}
+
 /** Display names for a stack; repeated types get a counter ("Glow", "Glow 2"). */
 export function effectNames(effects: readonly Pick<Effect, 'kind'>[]): string[] {
   const total: Partial<Record<EffectType, number>> = {}

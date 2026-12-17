@@ -1,6 +1,7 @@
 import { ChevronDownIcon, ClockIcon } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 import { roundTime, snapToGrid } from '@/state/animation'
 import { usePlayback } from '@/state/playback'
@@ -169,8 +170,20 @@ export function TrackArea() {
   )
 
   return (
-    <div ref={scroller} className="relative min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset" tabIndex={0} aria-label="Timeline tracks" data-testid="timeline-scroller">
-      <div className="relative min-h-full" style={{ width }}>
+    <ScrollArea
+      horizontal
+      prominent
+      className="min-h-0 flex-1"
+      contentClassName="flex min-h-full flex-col"
+      viewportProps={{
+        ref: scroller,
+        tabIndex: 0,
+        'aria-label': 'Timeline tracks',
+        'data-testid': 'timeline-scroller',
+        className: 'relative isolate focus-visible:ring-1 focus-visible:ring-ring/60 focus-visible:ring-inset focus-visible:outline-0',
+      }}
+    >
+      <div className="relative flex-1" style={{ width }}>
         <div className="sticky top-0 z-50 flex" style={{ width, height: RULER_HEIGHT }}>
           <div className="sticky left-0 z-50 shrink-0 border-r border-b bg-card" style={{ width: LABEL_WIDTH }} />
           <Ruler span={span} duration={timeline.duration} pps={pps} width={laneWidth} />
@@ -189,6 +202,6 @@ export function TrackArea() {
         )}
         <Playhead pps={pps} />
       </div>
-    </div>
+    </ScrollArea>
   )
 }
